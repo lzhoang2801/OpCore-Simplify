@@ -644,6 +644,8 @@ class ConfigProdigy:
                 boot_args.append("-vi2c-force-polling")
             elif kext.name == "CpuTopologyRebuild":
                 boot_args.append("ctrsmt=full")
+            elif kext.name == "BTLEAdvFixup":
+                boot_args.append("-btleadv")
 
         if any(gpu.get("Codename") in ("Turing", "Ampere", "Ada Lovelace", "Blackwell")
                 for gpu in hardware_report.get("GPU", {}).values()):
