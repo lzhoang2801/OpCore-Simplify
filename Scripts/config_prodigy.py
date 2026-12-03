@@ -548,7 +548,7 @@ class ConfigProdigy:
                 patch["Replace"] = self.utils.hex_to_bytes(
                     patch["Replace"][:2] + self.utils.int_to_hex(int(cpu_cores)) + patch["Replace"][4:])
             elif "IOPCIIsHotplugPort" in patch["Comment"]:
-                if motherboard_chipset in chipset_data.AMDChipsets[17:] or cpu_codename in ("Raphael", "Storm Peak", "Phoenix", "Granite Ridge"):
+                if motherboard_chipset in chipset_data.AMDChipsets[17:] or cpu_codename in ("Raphael", "Storm Peak", "Phoenix", "Hawk Point", "Granite Ridge"):
                     patch["Enabled"] = True
             elif "_mtrr_update_action" in patch["Comment"]:
                 if "TRX" in motherboard_chipset.upper():
