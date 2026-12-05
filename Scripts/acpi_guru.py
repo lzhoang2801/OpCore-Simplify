@@ -1,4 +1,4 @@
-# Original source: https://github.com/corpnewt/SSDTTime/blob/44aadf01b7fe75cb4a3eab5590e7b6c458265c6f/SSDTTime.py
+# Original source: https://github.com/corpnewt/SSDTTime/blob/d7abf07d5cb0966b33c44753e63a6682091aad73/SSDTTime.py
 
 from Scripts.datasets import acpi_patch_data
 from Scripts.datasets import chipset_data
@@ -83,31 +83,22 @@ class ACPIGuru:
         self.illegal_names = ("XHC1", "EHC1", "EHC2", "PXSX")
         self.dsdt_patches = []
 
-    def get_unique_name(self,name,target_folder,name_append="-Patched"):
-        # Get a new file name in the Results folder so we don't override the original
-        name = os.path.basename(name)
-        ext  = "" if not "." in name else name.split(".")[-1]
-        if ext: name = name[:-len(ext)-1]
-        if name_append: name = name+str(name_append)
-        check_name = ".".join((name,ext)) if ext else name
-        if not os.path.exists(os.path.join(target_folder,check_name)):
-            return check_name
-        # We need a unique name
-        num = 1
-        while True:
-            check_name = "{}-{}".format(name,num)
-            if ext: check_name += "."+ext
-            if not os.path.exists(os.path.join(target_folder,check_name)):
-                return check_name
-            num += 1 # Increment our counter
-
-    def get_unique_device(self, path, base_name, starting_number=0, used_names = []):
+    def get_unique_device(self, parent_path, base_name, starting_number=0, used_names=[]):
         # Appends a hex number until a unique device is found
         while True:
-            hex_num = hex(starting_number).replace("0x","").upper()
-            name = base_name[:-1*len(hex_num)]+hex_num
-            if not len(self.acpi.get_device_paths("."+name)) and not name in used_names:
+            if starting_number < 0:
+                # Try the original name first
+                name = base_name
+                # Ensure the starting number will be 0 next loop
+                starting_number = -1
+            else:
+                # Append the number to the name
+                hex_num = hex(starting_number).replace("0x","").upper()
+                name = base_name[:-1*len(hex_num)]+hex_num
+            # Check if the name exists
+            if not len(self.acpi.get_device_paths(parent_path.rstrip(".")+"."+name)) and not name in used_names:
                 return (name,starting_number)
+            # Increment the starting number
             starting_number += 1
 
     def sorted_nicely(self, l): 
@@ -122,10 +113,12 @@ class ACPIGuru:
         print("by CorpNewt")
         print("")
         tables = []
+        loaded_tables = None
         trouble_dsdt = None
         fixed = False
         temp = None
         prior_tables = self.acpi.acpi_tables # Retain in case of failure
+        applied_prepatches = []
         # Clear any existing tables so we load anew
         self.acpi.acpi_tables = {}
         if os.path.isdir(path):
@@ -139,6 +132,7 @@ class ACPIGuru:
                 # directory - this may indicate SysReport was dropped
                 if os.path.isdir(os.path.join(path,"ACPI")):
                     # Rerun this function with that updated path
+                    self.acpi.acpi_tables = prior_tables
                     return self.read_acpi_tables(os.path.join(path,"ACPI"))
                 print(" - No valid .aml files were found!")
                 print("")
@@ -151,7 +145,7 @@ class ACPIGuru:
             # We got at least one file - let's look for the DSDT specifically
             # and try to load that as-is.  If it doesn't load, we'll have to
             # manage everything with temp folders
-            dsdt_list = [x for x in tables if self.acpi._table_signature(path,x) == "DSDT"]
+            dsdt_list = [x for x in tables if self.acpi._table_signature(path,x) == b"DSDT"]
             if len(dsdt_list) > 1:
                 print("Multiple files with DSDT signature passed:")
                 for d in self.sorted_nicely(dsdt_list):
@@ -173,25 +167,16 @@ class ACPIGuru:
                     print("\nDisassembled successfully!\n")
         elif not "Patched" in path and os.path.isfile(path):
             print("Loading {}...".format(os.path.basename(path)))
-            if self.acpi.load(path)[0]:
-                print("\nDone.")
-                # If it loads fine - just return the path
-                # to the parent directory
-                return os.path.dirname(path)
-            if not self.acpi._table_signature(path) == "DSDT":
-                # Not a DSDT, we aren't applying pre-patches
-                print("\n{} could not be disassembled!".format(os.path.basename(path)))
-                print("")
-                #self.u.grab("Press [enter] to return...")
-                self.utils.request_input()
-                # Restore any prior tables
-                self.acpi.acpi_tables = prior_tables
-                return
-            # It didn't load - set it as the trouble file
-            trouble_dsdt = os.path.basename(path)
-            # Put the table in the tables list, and adjust
-            # the path to represent the parent dir
-            tables.append(os.path.basename(path))
+            loaded_tables,failed = self.acpi.load(path)
+            if not loaded_tables:
+                if self.acpi._table_signature(path) != b"DSDT":
+                    print("\n{} could not be disassembled!".format(os.path.basename(path)))
+                    print("")
+                    self.utils.request_input()
+                    self.acpi.acpi_tables = prior_tables
+                    return
+                trouble_dsdt = os.path.basename(path)
+                tables.append(trouble_dsdt)
             path = os.path.dirname(path)
         else:
             print("Passed file/folder does not exist!")
@@ -218,19 +203,19 @@ class ACPIGuru:
             print("Loading {} into memory...".format(trouble_dsdt))
             with open(trouble_path,"rb") as f:
                 d = f.read()
-            res = self.acpi.check_output(path)
-            target_name = self.get_unique_name(trouble_dsdt,res,name_append="-Patched")
-            self.dsdt_patches = []
             print("Iterating patches...\n")
             for p in self.pre_patches:
                 if not all(x in p for x in ("PrePatch","Comment","Find","Replace")): continue
                 print(" - {}".format(p["PrePatch"]))
                 find = binascii.unhexlify(p["Find"])
                 if d.count(find) == 1:
-                    self.dsdt_patches.append(p) # Retain the patch
+                    applied_prepatches.append(p) # Retain the patch
                     repl = binascii.unhexlify(p["Replace"])
                     print(" --> Located - applying...")
-                    d = d.replace(find,repl) # Replace it in memory
+                    d = bytearray(d.replace(find,repl))
+                    d[9] = 0
+                    d[9] = -sum(d) & 255
+                    d = bytes(d)
                     with open(trouble_path,"wb") as f:
                         f.write(d) # Write the updated file
                     # Attempt to load again
@@ -255,10 +240,12 @@ class ACPIGuru:
                 # Restore any prior tables
                 self.acpi.acpi_tables = prior_tables
                 return
-        # Let's load the rest of the tables
-        if len(tables) > 1:
-            print("Loading valid tables in {}...".format(path))
-        loaded_tables,failed = self.acpi.load(temp or path)
+        if not loaded_tables:
+            if len(tables) > 1:
+                print("Loading valid tables in {}...".format(path))
+            loaded_tables,failed = self.acpi.load(temp or path)
+        if temp:
+            shutil.rmtree(temp,ignore_errors=True)
         if not loaded_tables or failed:
             print("\nFailed to load tables in {}{}\n".format(
                 os.path.dirname(path) if os.path.isfile(path) else path,
@@ -266,22 +253,13 @@ class ACPIGuru:
             ))
             for t in self.sorted_nicely(failed):
                 print(" - {}".format(t))
-            # Restore any prior tables
             if not loaded_tables:
                 self.acpi.acpi_tables = prior_tables
+                return path
         else:
-            if len(tables) > 1:
-                print("") # Newline for readability
             print("Done.")
-        # If we had to patch the DSDT, or if not all tables loaded,
-        # make sure we get interaction from the user to continue
-        if trouble_dsdt or not loaded_tables or failed:
-            print("")
-            #self.u.grab("Press [enter] to return...")
-            #self.utils.request_input()
-        if temp:
-            shutil.rmtree(temp,ignore_errors=True)
         self.dsdt = self.acpi.get_dsdt_or_only()
+        self.dsdt_patches = applied_prepatches
         return path
 
     def _ensure_dsdt(self, allow_any=False):
@@ -305,6 +283,7 @@ class ACPIGuru:
         #
         # Returns a dict with device info - only "valid" parameter is
         # guaranteed.
+        table = table or self.acpi.get_dsdt_or_only()
         has_var = False
         patches = []
         root = None
@@ -320,8 +299,10 @@ class ACPIGuru:
                 if log_locate: print(" - Could not locate any {} devices".format(dev_hid))
                 return {"valid":False}
         dev = dev_list[0]
+        parts = dev[0].split(".")
+        root = parts[0]
+        name = parts[-1].lstrip("\\")
         if log_locate: print(" - Found {}".format(dev[0]))
-        root = dev[0].split(".")[0]
         #print(" --> Verifying _STA...")
         # Check Method first - then Name
         sta_type = "MethodObj"
@@ -336,7 +317,7 @@ class ACPIGuru:
             #print(" --> _STA already renamed to XSTA!  Skipping other checks...")
             #print("     Please disable _STA to XSTA renames for this device, reboot, and try again.")
             #print("")
-            return {"valid":False,"break":True,"device":dev,"dev_name":dev_name,"dev_hid":dev_hid,"sta_type":sta_type}
+            return {"valid":False,"break":True,"device":dev,"dev_name":name,"dev_hid":dev_hid,"sta_type":sta_type}
         if sta:
             if var:
                 scope = "\n".join(self.acpi.get_scope(sta[0][1],strip_comments=True,table=table))
@@ -352,8 +333,13 @@ class ACPIGuru:
             sta_hex  = "5F535441" # _STA
             xsta_hex = "58535441" # XSTA
             padl,padr = self.acpi.get_shortest_unique_pad(sta_hex,sta_index,table=table)
-            patches.append({"Comment":"{} _STA to XSTA Rename".format(dev_name),"Find":padl+sta_hex+padr,"Replace":padl+xsta_hex+padr})
-        return {"valid":True,"has_var":has_var,"sta":sta,"patches":patches,"device":dev,"dev_name":dev_name,"dev_hid":dev_hid,"root":root,"sta_type":sta_type}
+            patches.append({
+                "Comment":"{} _STA to XSTA Rename".format(name),
+                "Find":padl+sta_hex+padr,
+                "Replace":padl+xsta_hex+padr,
+                "Table":table
+            })
+        return {"valid":True,"has_var":has_var,"sta":sta,"patches":patches,"device":dev,"dev_name":name,"dev_hid":dev_hid,"root":root,"sta_type":sta_type}
 
     def get_lpc_name(self,log=False,skip_ec=False,skip_common_names=False):
         # Intel devices appear to use _ADR, 0x001F0000
@@ -430,8 +416,9 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "CpuPlug", 0x00003000)
     External ([[CPUName]], ProcessorObj)
     Scope ([[CPUName]])
     {
-        If (_OSI ("Darwin")) {
-            Method (_DSM, 4, NotSerialized)  // _DSM: Device-Specific Method
+        Method (_DSM, 4, NotSerialized)  // _DSM: Device-Specific Method
+        {
+            If (_OSI ("Darwin"))
             {
                 If (LNot (Arg2))
                 {
@@ -442,8 +429,15 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "CpuPlug", 0x00003000)
                 }
                 Return (Package (0x02)
                 {
-                    "plugin-type", 
+                    "plugin-type",
                     One
+                })
+            }
+            Else
+            {
+                Return (Buffer (One)
+                {
+                    Zero
                 })
             }
         }
@@ -578,7 +572,7 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "CpuPlugA", 0x00003000)
         irq = False
         last_irq = False
         irq_index = 0
-        for index,line in enumerate(self.dsdt["lines"]):
+        for index,line in enumerate(self.acpi.get_dsdt_or_only()["lines"]):
             if self.acpi.is_hex(line):
                 # Skip all hex lines
                 continue
@@ -624,6 +618,8 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "CpuPlugA", 0x00003000)
         return devices
 
     def get_irq_choice(self, irqs):
+        if not irqs or not isinstance(irqs,dict):
+            return {}
         names_and_hids = [
             "PIC",
             "IPIC",
@@ -1479,13 +1475,13 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "EC", 0x00001000)
         return os.path.exists(aml_path)
 
     def apply_acpi_patches(self, acpi_patches):
-        acpi_patches = [
+        return [
             {
                 "Base": acpi_patch.get("Base", ""),
                 "BaseSkip": acpi_patch.get("BaseSkip", 0),
                 "Comment": acpi_patch.get("Comment", ""),
                 "Count": acpi_patch.get("Count", 0),
-                "Enabled": True,
+                "Enabled": acpi_patch.get("Enabled", True),
                 "Find": self.utils.hex_to_bytes(acpi_patch["Find"]),
                 "Limit": acpi_patch.get("Limit", 0),
                 "Mask": self.utils.hex_to_bytes(acpi_patch.get("Mask", "")),
@@ -1499,7 +1495,6 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "EC", 0x00001000)
             for acpi_patch in acpi_patches
         ]
 
-        return sorted(acpi_patches, key=lambda x: x["Comment"])
 
     def add_intel_management_engine(self):
         ssdt_name = "SSDT-IMEI"
@@ -2446,7 +2441,12 @@ DefinitionBlock("", "SSDT", 2, "ZPSS", "RMNE", 0x00001000)
             if not self.lpc_bus_device:
                 return
             rtc_device = self.lpc_bus_device + ".RTC0"
-        new_rtc_device = ".".join(rtc_device.split(".")[:-1] + [self.get_unique_device(rtc_device, rtc_device.split(".")[-1])[0]])
+        parent, separator, rtc_name = rtc_device.rpartition(".")
+        used_names = []
+        if not parent:
+            used_names = [device[0] for device in self.acpi.get_device_paths("") if "." not in device[0]]
+        new_rtc_name = self.get_unique_device(parent, rtc_name, used_names=used_names)[0]
+        new_rtc_device = parent + separator + new_rtc_name
 
         patches = []
         ssdt_name = "SSDT-RTC0-RANGE"
@@ -2454,7 +2454,7 @@ DefinitionBlock("", "SSDT", 2, "ZPSS", "RMNE", 0x00001000)
 DefinitionBlock ("", "SSDT", 2, "ZPSS", "RtcRange", 0x00000000)
 {"""
         if not awac_device:
-            sta = self.get_sta_var(var=None, device=rtc_device, dev_hid=None, dev_name=rtc_device.split(".")[-1], table=self.dsdt)
+            sta = self.get_sta_var(var=None, device=rtc_device, dev_hid=None, dev_name=rtc_name, table=self.dsdt)
             patches.extend(sta.get("patches", []))
 
             ssdt_content += """
@@ -2474,9 +2474,9 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "RtcRange", 0x00000000)
             }
         }
     }""".replace("[[device_path]]", rtc_device)
+        if parent:
+            ssdt_content += "\n    External ({}, DeviceObj)\n".format(parent)
         ssdt_content += """
-    External ([[parent_path]], DeviceObj)
-
     Device ([[device_path]])
     {
         Name (_HID, EisaId ("PNP0B00") /* AT Real-Time Clock */)  // _HID: Hardware ID
@@ -2509,7 +2509,7 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "RtcRange", 0x00000000)
             }
         }
     }
-}""".replace("[[parent_path]]", ".".join(rtc_device.split(".")[:-1])).replace("[[device_path]]", new_rtc_device)
+}""".replace("[[device_path]]", new_rtc_device)
                 
         return {
             "Add": [
@@ -3022,14 +3022,14 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "SURFACE", 0x00001000)
 
         if not table_data:
             return
-                
+
         return {
             "All": True,
-            "Comment": "Delete {}".format((signature or oemtableid).rstrip(b"\x00").decode()),
+            "Comment": "Delete {}".format(self.acpi.get_str_bytes(signature or oemtableid).rstrip(b"\x00").decode(errors="replace")),
             "Enabled": True,
-            "OemTableId": self.utils.hex_to_bytes(binascii.hexlify(table_data.get("id")).decode()),
+            "OemTableId": table_data["id"],
             "TableLength": table_data.get("length"),
-            "TableSignature": self.utils.hex_to_bytes(binascii.hexlify(table_data.get("signature")).decode())
+            "TableSignature": table_data["signature"]
         }
 
     def fix_apic_processor_id(self):

@@ -1,15 +1,18 @@
-# Original source: https://github.com/corpnewt/SSDTTime/blob/64446d553fcbc14a4e6ebf3d8d16e3357b5cbf50/Scripts/dsdt.py
+# Original source: https://github.com/corpnewt/SSDTTime/blob/d0fc80fb82e2488f3f481225221d2df356e94da6/Scripts/dsdt.py
 
 import os, errno, tempfile, shutil, plistlib, sys, binascii, zipfile, getpass, re
-from Scripts import github
 from Scripts import resource_fetcher
 from Scripts import run
 from Scripts import utils
 
+try:
+    FileNotFoundError
+except NameError:
+    FileNotFoundError = IOError
+
 class DSDT:
     def __init__(self, **kwargs):
         #self.dl = downloader.Downloader()
-        self.github = github.Github()
         self.fetcher = resource_fetcher.ResourceFetcher()
         self.r  = run.Run()
         #self.u  = utils.Utils("SSDT Time")
@@ -18,20 +21,25 @@ class DSDT:
         self.iasl_url_macOS_legacy = "https://raw.githubusercontent.com/acidanthera/MaciASL/master/Dist/iasl-legacy"
         self.iasl_url_linux = "https://raw.githubusercontent.com/corpnewt/linux_iasl/main/iasl.zip"
         self.iasl_url_linux_legacy = "https://raw.githubusercontent.com/corpnewt/iasl-legacy/main/iasl-legacy-linux.zip"
-        self.acpi_binary_tools = "https://github.com/acpica/acpica/releases"
+        self.acpi_github_windows = "https://github.com/open-acpica/acpica/releases"
+        self.acpi_github_windows_placeholder = "https://github.com/open-acpica/acpica/releases/{}"
+        self.acpi_github_blacklist = (
+            "20260408",
+        )
+        self.acpi_binary_tools = "https://www.intel.com/content/www/us/en/developer/topic-technology/open/acpica/download.html"
         self.iasl_url_windows_legacy = "https://raw.githubusercontent.com/corpnewt/iasl-legacy/main/iasl-legacy-windows.zip"
         self.h = {} # {"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         self.iasl = self.check_iasl()
         #self.iasl_legacy = self.check_iasl(legacy=True)
         if not self.iasl:
-            url = self.acpi_binary_tools if os.name=="nt" else \
+            url = (self.acpi_github_windows,self.acpi_binary_tools) if os.name=="nt" else \
             self.iasl_url_macOS if sys.platform=="darwin" else \
             self.iasl_url_linux if sys.platform.startswith("linux") else None
             exception = "Could not locate or download iasl!"
             if url:
                 exception += "\n\nPlease manually download {} from:\n - {}\n\nAnd place in:\n - {}\n".format(
-                    "\"iasl-win-YYYYMMDD.zip\" and extract iasl.exe" if os.name=="nt" else "iasl",
-                    url,
+                    "and extract iasl.exe and acpidump.exe" if os.name=="nt" else "iasl",
+                    "\n - ".join(url) if isinstance(url,(list,tuple)) else url,
                     os.path.dirname(os.path.realpath(__file__))
                 )
             raise Exception(exception)
@@ -42,22 +50,69 @@ class DSDT:
         self.hex_match  = re.compile(r"^\s*[0-9A-F]{4,}:(\s[0-9A-F]{2})+(\s+\/\/.*)?$")
         self.type_match = re.compile(r".*(?P<type>Processor|Scope|Device|Method|Name) \((?P<name>[^,\)]+).*")
 
-    def _table_signature(self, table_path, table_name = None):
+    def _table_signature(self, table_path, table_name = None, data = None):
         path = os.path.join(table_path,table_name) if table_name else table_path
         if not os.path.isfile(path):
             return None
+        if data:
+            # Got data - make sure there's enough for a signature
+            if len(data) >= 4:
+                return data[:4]
+            else:
+                return None
         # Try to load it and read the first 4 bytes to verify the
         # signature
         with open(path,"rb") as f:
             try:
-                sig = f.read(4)
-                return sig
+                return f.read(4)
             except:
                 pass
         return None
 
-    def table_is_valid(self, table_path, table_name = None):
-        return self._table_signature(table_path,table_name=table_name) in self.allowed_signatures
+    def non_ascii_count(self, data):
+        # Helper to emulate the ACPI_IS_ASCII macro from ACPICA's code
+        # It just appears to check if the passed byte is < 0x80
+        # We'll check all available data though - and return the number
+        # of non-ascii bytes
+        non_ascii = 0
+        for b in data:
+            if not isinstance(b,int):
+                try: b = ord(b)
+                except: b = -1
+            if not b < 0x80:
+                non_ascii += 1
+        return non_ascii
+
+    def table_is_valid(self, table_path, table_name = None, ensure_binary = True, check_signature = True):
+        # Ensure we have a valid file
+        path = os.path.join(table_path,table_name) if table_name else table_path
+        if not os.path.isfile(path):
+            return False
+        # Set up a data placeholder
+        data = None
+        if ensure_binary is not None:
+            # Make sure the table is the right type - load it
+            # and read the data
+            with open(path,"rb") as f:
+                data = f.read()
+            # Make sure we actually got some data
+            if not data:
+                return False
+            # Gather the non-ASCII char count
+            non_ascii_count = self.non_ascii_count(data)
+            if ensure_binary and not non_ascii_count:
+                # We want a binary, but it's all ascii
+                return False
+            elif not ensure_binary and non_ascii_count:
+                # We want ascii, and got a binary
+                return False
+        if check_signature:
+            if not self._table_signature(path,data=data) in self.allowed_signatures:
+                # Check with the function - we didn't load the table
+                # already
+                return False
+        # If we got here - the table passed our checks
+        return True
 
     def get_ascii_print(self, data):
         # Helper to sanitize unprintable characters by replacing them with
@@ -67,7 +122,7 @@ class DSDT:
         for b in data:
             if not isinstance(b,int):
                 try: b = ord(b)
-                except: pass
+                except: b = -1
             if ord(" ") <= b < ord("~"):
                 ascii_string += chr(b)
             else:
@@ -84,15 +139,30 @@ class DSDT:
         failed = []
         try:
             if os.path.isdir(table_path):
-                # Got a directory - gather all files
-                # Gather valid files in the directory
-                valid_files = [x for x in os.listdir(table_path) if self.table_is_valid(table_path,x)]
+                # Got a directory - gather all valid
+                # files in the directory
+                valid_files = [
+                    x for x in os.listdir(table_path) if self.table_is_valid(table_path,x)
+                ]
             elif os.path.isfile(table_path):
-                # Just loading the one table
-                valid_files = [table_path]
+                # Just loading the one table - don't check
+                # the signature - but make sure it's binary
+                if self.table_is_valid(table_path,check_signature=False):
+                    valid_files = [table_path]
+                else:
+                    # Not valid - raise an error
+                    raise FileNotFoundError(
+                        errno.ENOENT,
+                        os.strerror(errno.ENOENT),
+                        "{} is not a valid .aml/.dat file.".format(table_path)
+                    )
             else:
                 # Not a valid path
-                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), table_path)
+                raise FileNotFoundError(
+                    errno.ENOENT,
+                    os.strerror(errno.ENOENT),
+                    table_path
+                )
             if not valid_files:
                 # No valid files were found
                 raise FileNotFoundError(
@@ -219,21 +289,28 @@ class DSDT:
                     # Cast as int on py2, and try to decode bytes to strings on py3
                     if 2/3==0:
                         target_files[file]["revision"] = int(binascii.hexlify(target_files[file]["revision"]),16)
-                # The disassembler omits the last line of hex data in a mixed listing
-                # file... convenient.  However - we should be able to reconstruct this
-                # manually.
-                last_hex = next((l for l in target_files[file]["lines"][::-1] if self.is_hex(l)),None)
-                if last_hex:
-                    # Get the address left of the colon
-                    addr = int(last_hex.split(":")[0].strip(),16)
-                    # Get the hex bytes right of the colon
-                    hexs = last_hex.split(":")[1].split("//")[0].strip()
-                    # Increment the address by the number of hex bytes
-                    next_addr = addr+len(hexs.split())
-                    # Now we need to get the bytes at the end
-                    hexb = self.get_hex_bytes(hexs.replace(" ",""))
-                    # Get the last occurrence after the split
-                    remaining = target_files[file]["raw"].split(hexb)[-1]
+                if target_files[file]["signature"] in self.mixed_listing:
+                    # The disassembler omits the last line of hex data in a mixed listing
+                    # file... convenient.  However - we should be able to reconstruct this
+                    # manually.
+                    last_hex = next((l for l in target_files[file]["lines"][::-1] if self.is_hex(l)),None)
+                    if last_hex:
+                        # Get the address left of the colon
+                        addr = int(last_hex.split(":")[0].strip(),16)
+                        # Get the hex bytes right of the colon
+                        hexs = last_hex.split(":")[1].split("//")[0].strip()
+                        # Increment the address by the number of hex bytes
+                        next_addr = addr+len(hexs.split())
+                        # Now we need to get the bytes at the end
+                        hexb = self.get_hex_bytes(hexs.replace(" ",""))
+                        # Get the last occurrence after the split
+                        remaining = target_files[file]["raw"].split(hexb)[-1]
+                    else:
+                        # If we didn't get a last hex val - then we likely don't have any
+                        # This can happen if the file passed is small enough, or has all
+                        # the data in a single block.
+                        next_addr = 0
+                        remaining = target_files[file]["raw"]
                     # Iterate in chunks of 16
                     for chunk in [remaining[i:i+16] for i in range(0,len(remaining),16)]:
                         # Build a new byte string
@@ -267,8 +344,83 @@ class DSDT:
         return (target_files, failed,)
 
     def get_latest_iasl(self):
-        return "https://github.com/open-acpica/acpica/releases/download/20251212/iasl-win-20251212.zip"
-
+        # First try getting from github - if that fails, fall back to intel.com
+        try:
+            release_source = self.fetcher.fetch_and_parse_content(self.acpi_github_windows)
+            # Gather the latest releases and compare them to our blacklist
+            releases = [x.split('"')[0] for x in release_source.split('<li data-item-id="release-')[1:]]
+            allowed_releases = [x for x in releases if not x in self.acpi_github_blacklist]
+            if not allowed_releases:
+                allowed_releases = ["latest"] # Fall back on the latest if nothing else
+            for release in allowed_releases:
+                url = self.acpi_github_windows_placeholder.format(release)
+                print("Checking {}...".format(url))
+                # Get the source of that release page - or the latest if we didn't find one
+                source = self.fetcher.fetch_and_parse_content(url)
+                assets_url = None
+                # Check for attachments first
+                for line in source.split("\n"):
+                    if '<a href="https://github.com/user-attachments/files/' in line \
+                    and "/iasl-win-" in line and '.zip"' in line:
+                        # We found it - return the URL
+                        return line.split('<a href="')[1].split('"')[0]
+                    if 'src="' in line and "expanded_assets" in line:
+                        # Save the URL for later in case we need it
+                        assets_url = line.split('src="')[1].split('"')[0]
+                # If we got here - we didn't find the link in the attachments,
+                # check in the expanded assets
+                if not assets_url:
+                    print(" - Missing required files")
+                    continue # Missing assets - onto the next
+                source = self.fetcher.fetch_and_parse_content(assets_url)
+                iasl = acpidump = None # Placeholders
+                for line in source.split("\n"):
+                    # Check for any required assets
+                    if '/acpica/releases/download/' in line:
+                        # Check if we got iasl.exe or acpidump.exe
+                        if '/iasl.exe"' in line:
+                            iasl = "https://github.com{}".format(line.split('"')[1].split('"')[0])
+                        if '/acpidump.exe"' in line:
+                            acpidump = "https://github.com{}".format(line.split('"')[1].split('"')[0])
+                if not all((iasl,acpidump)):
+                    # Required files were not found
+                    print(" - Missing required files")
+                    continue
+                # Got the needed files, return them
+                return (iasl,acpidump)
+            # If we got here - move on to intel.com
+        except: pass
+        # Helper to scrape https://www.intel.com/content/www/us/en/developer/topic-technology/open/acpica/download.html for the latest
+        # download binaries link - then scrape the contents of that page for the actual download as needed
+        try:
+            source = self.fetcher.fetch_and_parse_content(self.acpi_binary_tools)
+            for line in source.split("\n"):
+                if '<a href="' in line and ">iasl compiler and windows acpi tools" in line.lower():
+                    # Check if we have a direct download link - i.e. ends with .zip - or if we're
+                    # redirected to a different download page - i.e. ends with .html
+                    dl_link = line.split('<a href="')[1].split('"')[0]
+                    if dl_link.lower().endswith(".zip"):
+                        # Direct download - return as-is
+                        return dl_link
+                    elif dl_link.lower().endswith((".html",".htm")):
+                        # Redirect - try to scrape for a download link
+                        try:
+                            if dl_link.lower().startswith(("http:","https:")):
+                                # The existing link is likely complete - use it as-is
+                                dl_page_url = dl_link
+                            else:
+                                # <a href="/content/www/us/en/download/774881/acpi-component-architecture-downloads-windows-binary-tools.html">iASL Compiler and Windows ACPI Tools
+                                # Only a suffix - prepend to it
+                                dl_page_url = "https://www.intel.com" + line.split('<a href="')[1].split('"')[0]
+                            dl_page_source = self.fetcher.fetch_and_parse_content(dl_page_url)
+                            for line in dl_page_source.split("\n"):
+                                if 'data-href="' in line and '"download-button"' in line:
+                                    # Should have the right line
+                                    return line.split('data-href="')[1].split('"')[0]
+                        except: pass
+        except: pass
+        return None
+    
     def check_iasl(self, legacy=False, try_downloading=True):
         if sys.platform == "win32":
             targets = (os.path.join(os.path.dirname(os.path.realpath(__file__)), "iasl-legacy.exe" if legacy else "iasl.exe"),)
@@ -282,6 +434,18 @@ class DSDT:
                     os.path.join(os.path.dirname(os.path.realpath(__file__)), "iasl")
                 )
         target = next((t for t in targets if os.path.exists(t)),None)
+        # Verify it's a valid version if on Windows
+        if not legacy and target and sys.platform == "win32":
+            o,e,c = self.r.run({"args":[target,"-v"]})
+            version = None
+            try:
+                version = o.replace("\r","").split(" version ")[1].split("\n")[0]
+            except:
+                pass
+            if version and version in self.acpi_github_blacklist:
+                # Got a blacklisted version - reset target
+                print("Located blacklisted iasl.exe version {}".format(version))
+                target = None
         if target or not try_downloading:
             # Either found it - or we didn't, and have already tried downloading
             return target
@@ -307,34 +471,41 @@ class DSDT:
     def _download_and_extract(self, temp, url):
         self.u.head("Gathering Files")
         print("")
-        print("Please wait for download iasl...")
+        print("Please wait for download iasl and acpidump...")
         print("")
-        ztemp = tempfile.mkdtemp(dir=temp)
-        zfile = os.path.basename(url)
-        #print("Downloading {}".format(os.path.basename(url)))
-        #self.dl.stream_to_file(url, os.path.join(ztemp,zfile), progress=False, headers=self.h)
-        self.fetcher.download_and_save_file(url, os.path.join(ztemp,zfile))
-        search_dir = ztemp
-        if zfile.lower().endswith(".zip"):
-            print(" - Extracting")
-            search_dir = tempfile.mkdtemp(dir=temp)
-            # Extract with built-in tools \o/
-            with zipfile.ZipFile(os.path.join(ztemp,zfile)) as z:
-                z.extractall(search_dir)
         script_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)))
-        for x in os.listdir(search_dir):
-            if x.lower().startswith(("iasl","acpidump")):
-                # Found one
-                print(" - Found {}".format(x))
-                if sys.platform != "win32":
-                    print("   - Chmod +x")
-                    self.r.run({"args":["chmod","+x",os.path.join(search_dir,x)]})
-                print("   - Copying to {} directory".format(os.path.basename(script_dir)))
-                shutil.copy(os.path.join(search_dir,x), os.path.join(script_dir,x))
+        if not isinstance(url,(tuple,list)):
+            url = (url,) # Wrap in a tuple
+        for u in url:
+            ztemp = tempfile.mkdtemp(dir=temp)
+            zfile = os.path.basename(u)
+            print("Downloading {}".format(zfile))
+            if not self.fetcher.download_and_save_file(u, os.path.join(ztemp,zfile)):
+                raise RuntimeError("Could not download {}".format(u))
+            search_dir = ztemp
+            if zfile.lower().endswith(".zip"):
+                print(" - Extracting")
+                search_dir = tempfile.mkdtemp(dir=temp)
+                # Extract with built-in tools \o/
+                with zipfile.ZipFile(os.path.join(ztemp,zfile)) as z:
+                    z.extractall(search_dir)
+            for x in os.listdir(search_dir):
+                if x.lower().startswith(("iasl","acpidump")):
+                    # Found one
+                    print(" - Found {}".format(x))
+                    if sys.platform != "win32":
+                        print("   - Chmod +x")
+                        self.r.run({"args":["chmod","+x",os.path.join(search_dir,x)]})
+                    print("   - Copying to {} directory".format(os.path.basename(script_dir)))
+                    shutil.copy(os.path.join(search_dir,x), os.path.join(script_dir,x))
 
     def dump_tables(self, output, disassemble=False):
         # Helper to dump all ACPI tables to the specified
         # output path
+        def check_command_output(out):
+            if out[2] == 0: return False
+            print(" - {}".format(out[1]))
+            return True
         self.u.head("Dumping ACPI Tables")
         print("")
         res = self.check_output(output)
@@ -347,8 +518,7 @@ class DSDT:
                 os.chdir(res)
                 out = self.r.run({"args":[target,"-b"]})
                 os.chdir(cwd)
-                if out[2] != 0:
-                    print(" - {}".format(out[1]))
+                if check_command_output(out):
                     return
                 # Make sure we have a DSDT
                 if not next((x for x in os.listdir(res) if x.lower().startswith("dsdt.")),None):
@@ -358,8 +528,7 @@ class DSDT:
                     os.chdir(res)
                     out = self.r.run({"args":[target,"-b","-n","DSDT"]})
                     os.chdir(cwd)
-                    if out[2] != 0:
-                        print(" - {}".format(out[1]))
+                    if check_command_output(out):
                         return
                 # Iterate the dumped files and ensure the names are uppercase, and the
                 # extension used is .aml, not the default .dat
@@ -392,14 +561,19 @@ class DSDT:
                 if not os.path.isfile(os.path.join(table_dir,table)):
                     continue # We only want files
                 target_path = os.path.join(res,table.upper()+".aml")
-                out = self.r.run({"args":["sudo","cp",os.path.join(table_dir,table),target_path]})
-                if out[2] != 0:
-                    print(" - {}".format(out[1]))
-                    return
-                out = self.r.run({"args":["sudo","chown",getpass.getuser(), target_path]})
-                if out[2] != 0:
-                    print(" - {}".format(out[1]))
-                    return
+                comms = (
+                    # Copy the file
+                    ["sudo","cp",os.path.join(table_dir,table),target_path],
+                    # Ensure it's owned by the user account
+                    ["sudo","chown",getpass.getuser(),target_path],
+                    # Enable read and write permissions
+                    ["sudo","chmod","a+rw",target_path]
+                )
+                # Iterate our commands and bail if any error
+                for comm in comms:
+                    out = self.r.run({"args":comm})
+                    if check_command_output(out):
+                        return
             print("Dump successful!")
             if disassemble:
                 return self.load(res)
@@ -739,16 +913,27 @@ class DSDT:
     def get_processor_paths(self, obj_type="Processor",table=None):
         return self.get_path_of_type(obj_type=obj_type,obj="",table=table)
 
-    def get_device_paths_with_hid(self, hid="ACPI000E", table=None):
+    def get_device_paths_with_id(self,_id="PNP0A03",id_types=("_HID","_CID"),table=None):
         if not table: table = self.get_dsdt_or_only()
         if not table: return []
+        if not isinstance(id_types,(list,tuple)): return []
+        # Strip non-strings from the list
+        id_types = [x.upper() for x in id_types if isinstance(x,str)]
+        if not id_types: return []
+        _id = _id.upper() # Ensure case
         devs = []
         for p in table.get("paths",[]):
             try:
-                if p[0].endswith("._HID") and hid.upper() in table.get("lines")[p[1]]:
-                    # Save the path, strip the ._HID from the end
-                    devs.append(p[0][:-len("._HID")])
-            except: continue
+                for type_check in id_types:
+                    if p[0].endswith(type_check) and _id in table.get("lines")[p[1]]:
+                        # Save the path, strip the suffix and trailing periods
+                        devs.append(p[0][:-len(type_check)].rstrip("."))
+                        # Leave this loop to avoid adding the same device
+                        # multiple times
+                        break
+            except Exception as e:
+                print(e)
+                continue
         devices = []
         # Walk the paths again - and save any devices
         # that match our prior list
@@ -756,3 +941,9 @@ class DSDT:
             if p[0] in devs and p[-1] == "Device":
                 devices.append(p)
         return devices
+
+    def get_device_paths_with_cid(self,cid="PNP0A03",table=None):
+        return self.get_device_paths_with_id(_id=cid,id_types=("_CID",),table=table)
+
+    def get_device_paths_with_hid(self,hid="ACPI000E",table=None):
+        return self.get_device_paths_with_id(_id=hid,id_types=("_HID",),table=table)
