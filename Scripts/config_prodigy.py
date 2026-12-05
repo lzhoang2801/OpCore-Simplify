@@ -734,8 +734,9 @@ class ConfigProdigy:
         config["Booter"]["Quirks"]["AvoidRuntimeDefrag"] = not (hardware_report.get("BIOS").get(
             "Firmware Type") == "Legacy" and self.utils.parse_darwin_version(macos_version) != self.utils.parse_darwin_version("20.0.0"))
         config["Booter"]["Quirks"]["DevirtualiseMmio"] = len(config["Booter"]["MmioWhitelist"]) != 0 or \
-            hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[112:] + chipset_data.IntelChipsets[90:100] or \
-            hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[104:112] and ("Desktop" in hardware_report.get("Motherboard").get("Platform") or not "-8" in hardware_report.get("CPU").get("Processor Name")) or \
+            hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[100:112] and ("Desktop" in hardware_report.get("Motherboard").get("Platform") or not "-8" in hardware_report.get("CPU").get("Processor Name")) or \
+            hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[112:145] + chipset_data.IntelChipsets[90:100] or \
+            hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[145:] and "Laptop" not in hardware_report.get("Motherboard").get("Platform") or \
             hardware_report.get("Motherboard").get("Chipset") == "TRX40"
         config["Booter"]["Quirks"]["EnableSafeModeSlide"] = hardware_report.get(
             "BIOS").get("Firmware Type") == "UEFI"
@@ -746,8 +747,8 @@ class ConfigProdigy:
         config["Booter"]["Quirks"]["FixupAppleEfiImages"] = not (hardware_report.get("BIOS").get(
             "Firmware Type") == "Legacy" and self.utils.parse_darwin_version("17.0.0") < self.utils.parse_darwin_version(macos_version))
         config["Booter"]["Quirks"]["ProtectUefiServices"] = hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[112:] or \
-            hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[104:112] and (not "-8" in hardware_report.get(
-                "CPU").get("Processor Name") or hardware_report.get("Motherboard").get("Chipset") == chipset_data.IntelChipsets[109])
+            hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[100:112] and (not "-8" in hardware_report.get(
+                "CPU").get("Processor Name") or hardware_report.get("Motherboard").get("Chipset") == "Z390")
         config["Booter"]["Quirks"]["ProvideCustomSlide"] = hardware_report.get(
             "BIOS").get("Firmware Type") == "UEFI"
         config["Booter"]["Quirks"]["RebuildAppleMemoryMap"] = not config["Booter"]["Quirks"]["EnableWriteUnprotector"] if hardware_report.get("CPU").get(
@@ -759,7 +760,7 @@ class ConfigProdigy:
             hardware_report.get("Motherboard").get(
                 "Chipset") not in set(chipset_data.IntelChipsets[90:100])
         config["Booter"]["Quirks"]["SyncRuntimePermissions"] = "AMD" in hardware_report.get("CPU").get("Manufacturer") or hardware_report.get(
-            "Motherboard").get("Chipset") in chipset_data.IntelChipsets[90:100] + chipset_data.IntelChipsets[104:]
+            "Motherboard").get("Chipset") in chipset_data.IntelChipsets[90:]
 
         config["DeviceProperties"]["Add"] = self.deviceproperties(
             hardware_report, disabled_devices, macos_version, kexts)
