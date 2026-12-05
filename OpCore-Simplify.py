@@ -35,6 +35,7 @@ class OCPE:
 
     def select_hardware_report(self):
         self.ac.dsdt = self.ac.acpi.acpi_tables = None
+        self.ac.dsdt_patches = []
 
         while True:
             self.u.head("Select hardware report")
@@ -230,8 +231,7 @@ class OCPE:
                     config_data["ACPI"]["Delete"].extend(acpi_load.get("Delete", []))
                     config_data["ACPI"]["Patch"].extend(acpi_load.get("Patch", []))
         
-        config_data["ACPI"]["Patch"].extend(self.ac.dsdt_patches)
-        config_data["ACPI"]["Patch"] = self.ac.apply_acpi_patches(config_data["ACPI"]["Patch"])
+        config_data["ACPI"]["Patch"] = self.ac.apply_acpi_patches(self.ac.dsdt_patches + config_data["ACPI"]["Patch"])
 
         self.u.progress_bar(title, steps, 2)
         kexts_directory = os.path.join(self.result_dir, "EFI", "OC", "Kexts")

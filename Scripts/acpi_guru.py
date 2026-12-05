@@ -6,6 +6,7 @@ from Scripts.datasets import cpu_data
 from Scripts.datasets import pci_data
 from Scripts import smbios
 from Scripts import dsdt
+from Scripts import acpi_scope
 from Scripts import run
 from Scripts import utils
 import os
@@ -19,6 +20,7 @@ import plistlib
 class ACPIGuru:
     def __init__(self):
         self.acpi = dsdt.DSDT()
+        self.acpi_scope = acpi_scope.ACPIScope()
         self.smbios = smbios.SMBIOS()
         self.run = run.Run().run
         self.utils = utils.Utils()
@@ -260,6 +262,13 @@ class ACPIGuru:
             print("Done.")
         self.dsdt = self.acpi.get_dsdt_or_only()
         self.dsdt_patches = applied_prepatches
+        try:
+            self.dsdt_patches.extend(self.acpi_scope.generate_scope_patches(self.acpi.acpi_tables))
+        except acpi_scope.UnsupportedScopeError as error:
+            raise Exception(
+                "\n\nCould not automatically fix ACPI Scope lookup error: {}\n\n"
+                "Please report this issue with your ACPI dump at: https://github.com/lzhoang2801/OpCore-Simplify/issues".format(error)
+            )
         return path
 
     def _ensure_dsdt(self, allow_any=False):
@@ -1596,7 +1605,7 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "MCHC", 0)
         pci_bus_device = ".".join(self.lpc_bus_device.split(".")[:2])
         smbus_device_path = "{}.{}".format(pci_bus_device, smbus_device_name)
 
-        ssdt_name = "SSDT-{}".format(smbus_device_name)
+        ssdt_name = "SSDT-BUS0"
         ssdt_content = """
 DefinitionBlock ("", "SSDT", 2, "ZPSS", "[[SMBUSName]]", 0)
 {
@@ -2321,20 +2330,6 @@ DefinitionBlock ("", "SSDT", 2, "ACDT", "PMCR", 0x00001000)
                     "Path": ssdt_name + ".aml"
                 }
             ],
-        }
-    
-    def remove_conditional_scope(self):
-        return {
-            "Patch": [
-                {
-                    "Comment": "Remove conditional ACPI scope declaration",
-                    "Find": "A000000092935043484100",
-                    "Replace": "A3A3A3A3A3A3A3A3A3A3A3",
-                    "Mask": "FF000000FFFFFFFFFFFFFF",
-                    "Count": 1,
-                    "TableSignature": "44534454"
-                }
-            ]
         }
 
     def fix_hp_005_post_error(self):
@@ -3254,9 +3249,6 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "WMIS", 0x00000000)
 
         if "HP " in hardware_report.get("Motherboard").get("Name"):
             selected_patches.append("CMOS")
-
-        if hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[-7:]:
-            selected_patches.append("RCSP")
 
         if "Laptop" in hardware_report.get("Motherboard").get("Platform") and hardware_report.get("CPU").get("Codename") in cpu_data.IntelCPUGenerations[50:]:
             selected_patches.append("FixHPET")

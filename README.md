@@ -70,6 +70,7 @@
    - Prioritize SMBIOS optimized for both power management and performance.
    - Re-enable CPU power management on legacy Intel CPUs in macOS Ventura 13 and newer.
    - Apply WiFi profiles for itlwm kext to enable auto WiFi connections at boot time.
+   - Fix ACPI Scope lookup errors (`AE_NOT_FOUND`) for macOS ACPICA compatibility.
 
    and more...
 
