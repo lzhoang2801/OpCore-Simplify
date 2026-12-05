@@ -124,7 +124,7 @@ kexts = [
         },
         download_info={
             "id": int("".join(random.choices('0123456789', k=9))),
-            "url": "https://nightly.link/ChefKissInc/NootRX/workflows/main/master/Artifacts.zip"
+            "url": "https://git.chefkiss.dev/api/packages/AppleHax/generic/NootRX/nightly/Artifacts.zip"
         }
     ),
     KextInfo(
