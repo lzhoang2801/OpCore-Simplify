@@ -1,4 +1,4 @@
-# Original source: https://github.com/corpnewt/SSDTTime/blob/d0fc80fb82e2488f3f481225221d2df356e94da6/Scripts/dsdt.py
+# Original source: https://github.com/corpnewt/SSDTTime/blob/c804115fead76d37fcfab3664173b6a22f8da727/Scripts/dsdt.py
 
 import os, errno, tempfile, shutil, plistlib, sys, binascii, zipfile, getpass, re
 from Scripts import resource_fetcher
@@ -348,7 +348,7 @@ class DSDT:
         try:
             release_source = self.fetcher.fetch_and_parse_content(self.acpi_github_windows)
             # Gather the latest releases and compare them to our blacklist
-            releases = [x.split('"')[0] for x in release_source.split('<li data-item-id="release-')[1:]]
+            releases = [x.split('"')[0] for x in release_source.split('/acpica/releases/tag/')[1:]]
             allowed_releases = [x for x in releases if not x in self.acpi_github_blacklist]
             if not allowed_releases:
                 allowed_releases = ["latest"] # Fall back on the latest if nothing else
