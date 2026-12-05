@@ -35,7 +35,7 @@ class ConfigProdigy:
                 "Comment": "MMIO 0xFF600000",
                 "Enabled": True
             })
-        elif "B650" in motherboard_chipset or "X670" in motherboard_chipset:
+        elif motherboard_chipset in set(chipset_data.AMDChipsets[29:]):
             booter_mmiowhitelist.append({
                 "Address": 4244635648,
                 "Comment": "MMIO 0xFD000000",
@@ -499,7 +499,23 @@ class ConfigProdigy:
 
         return None
 
-    def load_kernel_patch(self, motherboard_chipset, cpu_manufacturer, cpu_codename, cpu_cores, gpu_manufacturer, networks, macos_version, kexts, provide_current_cpu_info):
+    def has_amd_usb4_nhi(self, hardware_report):
+        for section in ("USB Controllers", "System Devices"):
+            for device_name, device_props in (hardware_report.get(section) or {}).items():
+                if not isinstance(device_props, dict):
+                    continue
+
+                device_id = device_props.get("Device ID", "")
+                if device_id in pci_data.AMDUSB4NHIIDs:
+                    return True
+
+                upper_name = device_name.upper()
+                if "USB4" in upper_name and ("HOST ROUTER" in upper_name or "NHI" in upper_name):
+                    return True
+
+        return False
+
+    def load_kernel_patch(self, motherboard_chipset, cpu_manufacturer, cpu_codename, cpu_cores, gpu_manufacturer, networks, macos_version, kexts, provide_current_cpu_info, has_amd_usb4_nhi=False):
         kernel_patch = []
 
         if "AMD" in cpu_manufacturer:
@@ -516,8 +532,11 @@ class ConfigProdigy:
 
         if kexts[kext_data.kext_index_by_name.get("ForgedInvariant")].checked:
             if not "AMD" in cpu_manufacturer:
-                kernel_patch.extend(self.g.get_kernel_patches(
-                    "AMD Vanilla Patches", self.g.amd_vanilla_patches_url)[-6:-4])
+                kernel_patch.extend(
+                    patch for patch in self.g.get_kernel_patches(
+                        "AMD Vanilla Patches", self.g.amd_vanilla_patches_url)
+                    if "non-monotonic" in patch.get("Comment", "").lower()
+                )
 
         if kexts[kext_data.kext_index_by_name.get("CatalinaBCM5701Ethernet")].checked:
             kernel_patch.append({
@@ -548,12 +567,16 @@ class ConfigProdigy:
                 patch["Replace"] = self.utils.hex_to_bytes(
                     patch["Replace"][:2] + self.utils.int_to_hex(int(cpu_cores)) + patch["Replace"][4:])
             elif "IOPCIIsHotplugPort" in patch["Comment"]:
-                if motherboard_chipset in chipset_data.AMDChipsets[17:] or cpu_codename in ("Raphael", "Storm Peak", "Phoenix", "Granite Ridge"):
+                if (
+                    motherboard_chipset in set(chipset_data.AMDChipsets[27:])
+                    or cpu_codename in set(cpu_data.AMDCPUGenerations[29:])
+                    or has_amd_usb4_nhi
+                ):
                     patch["Enabled"] = True
             elif "_mtrr_update_action" in patch["Comment"]:
-                if "TRX" in motherboard_chipset.upper():
+                if motherboard_chipset.upper() == "TRX40":
                     patch["Enabled"] = False
-                elif "AMD" in gpu_manufacturer:
+                elif "AMD" in gpu_manufacturer and "NVIDIA" not in gpu_manufacturer:
                     if "algrey" in patch["Comment"].lower():
                         patch["Enabled"] = False
                     elif "shaneee" in patch["Comment"].lower():
@@ -713,8 +736,7 @@ class ConfigProdigy:
         config["Booter"]["Quirks"]["DevirtualiseMmio"] = len(config["Booter"]["MmioWhitelist"]) != 0 or \
             hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[112:] + chipset_data.IntelChipsets[90:100] or \
             hardware_report.get("Motherboard").get("Chipset") in chipset_data.IntelChipsets[104:112] and ("Desktop" in hardware_report.get("Motherboard").get("Platform") or not "-8" in hardware_report.get("CPU").get("Processor Name")) or \
-            hardware_report.get("Motherboard").get(
-                "Chipset") == chipset_data.AMDChipsets[16]
+            hardware_report.get("Motherboard").get("Chipset") == "TRX40"
         config["Booter"]["Quirks"]["EnableSafeModeSlide"] = hardware_report.get(
             "BIOS").get("Firmware Type") == "UEFI"
         config["Booter"]["Quirks"]["EnableWriteUnprotector"] = not (hardware_report.get("BIOS").get("Firmware Type") == "Legacy" or "AMD" in hardware_report.get(
@@ -732,8 +754,10 @@ class ConfigProdigy:
             "Codename") not in cpu_data.IntelCPUGenerations[-11:] else self.utils.parse_darwin_version(macos_version) < self.utils.parse_darwin_version("10.0.0")
         config["Booter"]["Quirks"]["ResizeAppleGpuBars"] = 0 if any(gpu_props.get(
             "Resizable BAR", "Disabled") == "Enabled" for gpu_name, gpu_props in hardware_report.get("GPU", {}).items()) else -1
-        config["Booter"]["Quirks"]["SetupVirtualMap"] = hardware_report.get("BIOS").get("Firmware Type") == "UEFI" and not hardware_report.get(
-            "Motherboard").get("Chipset") in chipset_data.AMDChipsets[11:17] + chipset_data.IntelChipsets[90:100]
+        config["Booter"]["Quirks"]["SetupVirtualMap"] = hardware_report.get("BIOS").get("Firmware Type") == "UEFI" and \
+            hardware_report.get("Motherboard").get("Chipset") not in set(chipset_data.AMDChipsets[17:]) and \
+            hardware_report.get("Motherboard").get(
+                "Chipset") not in set(chipset_data.IntelChipsets[90:100])
         config["Booter"]["Quirks"]["SyncRuntimePermissions"] = "AMD" in hardware_report.get("CPU").get("Manufacturer") or hardware_report.get(
             "Motherboard").get("Chipset") in chipset_data.IntelChipsets[90:100] + chipset_data.IntelChipsets[104:]
 
@@ -781,12 +805,13 @@ class ConfigProdigy:
             hardware_report.get("CPU").get("Manufacturer"),
             hardware_report.get("CPU").get("Codename"),
             hardware_report.get("CPU").get("Core Count"),
-            list(hardware_report.get("GPU").items())[
-                0][-1].get("Manufacturer"),
+            " ".join(gpu.get("Manufacturer", "")
+                     for gpu in hardware_report.get("GPU", {}).values()),
             hardware_report.get("Network", {}),
             macos_version,
             kexts,
-            config["Kernel"]["Quirks"]["ProvideCurrentCpuInfo"]
+            config["Kernel"]["Quirks"]["ProvideCurrentCpuInfo"],
+            has_amd_usb4_nhi=self.has_amd_usb4_nhi(hardware_report)
         )
 
         config["Misc"]["BlessOverride"] = []
