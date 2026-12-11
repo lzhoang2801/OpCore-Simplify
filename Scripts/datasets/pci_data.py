@@ -1552,3 +1552,9 @@ AMDUSB4NHIIDs = {
     "1022-1668",
     "1022-1669",
 }
+
+
+FingerprintSensorIDs = {
+    # NativeTouchID.kext
+    "27C6-533C",
+}

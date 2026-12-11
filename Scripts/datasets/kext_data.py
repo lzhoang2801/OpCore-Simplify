@@ -1032,6 +1032,17 @@ kexts = [
         }
     ),
     KextInfo(
+        name="NativeTouchID",
+        description="Enable native macOS Touch ID with third-party fingerprint sensors",
+        category="Extras",
+        min_darwin_version="22.0.0",
+        requires_kexts=["Lilu"],
+        github_repo={
+            "owner": "lzhoang2801",
+            "repo": "NativeTouchID"
+        }
+    ),
+    KextInfo(
         name="NoTouchID",
         description="Avoid lag in authentication dialogs for board IDs with Touch ID sensors",
         category="Extras",

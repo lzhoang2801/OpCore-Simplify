@@ -269,12 +269,18 @@ class CompatibilityChecker:
                       "s" if len(audio_endpoints) > 1 else "", ", ".join(audio_endpoints)))
 
     def check_biometric_compatibility(self):
-        print(
-            "   \033[1;93mNote:\033[0m Biometric authentication in macOS requires Apple T2 Chip,")
-        print("     which is not available for Hackintosh systems.")
-        print("")
         for biometric_device, biometric_props in self.hardware_report.get("Biometric", {}).items():
-            biometric_props["Compatibility"] = (None, None)
+            device_id = biometric_props.get("Device ID")
+
+            max_version = os_data.get_latest_darwin_version()
+            min_version = os_data.get_lowest_darwin_version()
+
+            if device_id in pci_data.FingerprintSensorIDs:
+                min_version = "22.0.0"
+            else:
+                max_version = min_version = None
+
+            biometric_props["Compatibility"] = (max_version, min_version)
             print("{}- {}: {}".format(" "*3, biometric_device,
                   self.show_macos_compatibility(biometric_props.get("Compatibility"))))
 
@@ -338,7 +344,6 @@ class CompatibilityChecker:
         }
 
         for controller_name, controller_props in storage_controllers.items():
-
             device_id = controller_props.get("Device ID")
             subsystem_id = controller_props.get("Subsystem ID", "0"*8)
 

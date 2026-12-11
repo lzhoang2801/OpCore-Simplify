@@ -220,7 +220,7 @@ class KextMaestro:
             elif device_id in pci_data.BroadcomWiFiIDs[16:18] and self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("20.0.0"):
                 selected_kexts.append("AirportBrcmFixup")
             elif device_id in pci_data.IntelWiFiIDs:
-                print("\n*** Found {} is Intel WiFi device.".format(network_name))
+                print("\n*** Found {} is an Intel WiFi device.".format(network_name))
                 print("")
                 darwin_major = self.utils.parse_darwin_version(macos_version)[
                     0]
@@ -383,6 +383,21 @@ class KextMaestro:
                 else:
                     selected_kexts.append("XHCI-unsupported")
 
+        for biometric_device, biometric_props in hardware_report.get("Biometric", {}).items():
+            device_id = biometric_props.get("Device ID")
+
+            if device_id in pci_data.FingerprintSensorIDs:
+                print("\n*** Found {} is a biometric device.".format(biometric_device))
+                print("")
+                print(
+                    "\033[1;93mNote:\033[0m NativeTouchID requires its userspace daemon to enable Touch ID.")
+                print(
+                    "Installation and Windows Hello dual-boot guide: https://github.com/lzhoang2801/NativeTouchID")
+                print("")
+                self.utils.request_input("Press Enter to continue...")
+                selected_kexts.append("NativeTouchID")
+                break
+
         if "Sandy Bridge" in hardware_report.get("CPU").get("Codename"):
             selected_kexts.append("ASPP-Override")
 
@@ -398,7 +413,7 @@ class KextMaestro:
                 if "AMD" in gpu_props.get("Manufacturer"):
                     selected_kexts.append("NootedRed")
                 elif "Intel" in gpu_props.get("Manufacturer") and gpu_props.get("Device ID", "")[5:] in gpu_data.WhateverXeDeviceIDs:
-                    print("\n*** Found {} is Intel {} GPU.".format(gpu_name,
+                    print("\n*** Found {} is an Intel {} GPU.".format(gpu_name,
                           gpu_props.get("Codename")))
                     print("")
                     print(
@@ -415,7 +430,7 @@ class KextMaestro:
                     selected_kexts.append("WhateverGreen")
             else:
                 if gpu_props.get("Codename") in ("Turing", "Ampere", "Ada Lovelace", "Blackwell"):
-                    print("\n*** Found {} is NVIDIA {} GPU.".format(gpu_name,
+                    print("\n*** Found {} is an NVIDIA {} GPU.".format(gpu_name,
                           gpu_props.get("Codename")))
                     print("")
                     print(
@@ -432,7 +447,7 @@ class KextMaestro:
                     break
 
                 if gpu_props.get("Codename") in {"Navi 21", "Navi 23"}:
-                    print("\n*** Found {} is AMD {} GPU.".format(gpu_name,
+                    print("\n*** Found {} is an AMD {} GPU.".format(gpu_name,
                           gpu_props.get("Codename")))
                     print("")
                     print("\033[91mImportant: Black Screen Fix\033[0m")
