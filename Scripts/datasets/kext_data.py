@@ -631,7 +631,7 @@ kexts = [
         },
         download_info={
             "id": 185465401,
-            "url": "https://github.com/daliansky/OS-X-USB-Inject-All/releases/download/v0.8.0/XHCI-unsupported.kext.zip"
+            "url": "https://github.com/daliansky/OS-X-USB-Inject-All/releases/download/v0.8.1/XHCI-unsupported.zip"
         }
     ),
     KextInfo(
