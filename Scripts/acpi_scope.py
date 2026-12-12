@@ -1,4 +1,5 @@
 import re
+from collections import ChainMap
 
 
 class UnsupportedScopeError(ValueError):
@@ -127,69 +128,79 @@ class ACPIScope:
         "BankField": 2,
         "IndexField": 2
     }
-    SINGLE_BYTE_ARITY = {
-        0x70: 2,
-        0x72: 3,
-        0x73: 3,
-        0x74: 3,
-        0x75: 1,
-        0x76: 1,
-        0x77: 3,
-        0x78: 4,
-        0x79: 3,
-        0x7A: 3,
-        0x7B: 3,
-        0x7C: 3,
-        0x7D: 3,
-        0x7E: 3,
-        0x7F: 3,
-        0x80: 2,
-        0x81: 2,
-        0x82: 2,
-        0x83: 1,
-        0x84: 3,
-        0x85: 3,
-        0x86: 2,
-        0x87: 1,
-        0x88: 3,
-        0x89: 6,
-        0x90: 2,
-        0x91: 2,
-        0x92: 1,
-        0x93: 2,
-        0x94: 2,
-        0x95: 2,
-        0x96: 2,
-        0x97: 2,
-        0x98: 2,
-        0x99: 2,
-        0x9C: 3,
-        0x9D: 2,
-        0x9E: 4,
-        0xA4: 1
+    EXPRESSION_ARGS = {
+        0x70: ("TermArg", "SuperName"),
+        0x71: ("NameOrRef",),
+        0x72: ("TermArg", "TermArg", "Target"),
+        0x73: ("TermArg", "TermArg", "Target"),
+        0x74: ("TermArg", "TermArg", "Target"),
+        0x75: ("SuperName",),
+        0x76: ("SuperName",),
+        0x77: ("TermArg", "TermArg", "Target"),
+        0x78: ("TermArg", "TermArg", "Target", "Target"),
+        0x79: ("TermArg", "TermArg", "Target"),
+        0x7A: ("TermArg", "TermArg", "Target"),
+        0x7B: ("TermArg", "TermArg", "Target"),
+        0x7C: ("TermArg", "TermArg", "Target"),
+        0x7D: ("TermArg", "TermArg", "Target"),
+        0x7E: ("TermArg", "TermArg", "Target"),
+        0x7F: ("TermArg", "TermArg", "Target"),
+        0x80: ("TermArg", "Target"),
+        0x81: ("TermArg", "Target"),
+        0x82: ("TermArg", "Target"),
+        0x83: ("TermArg",),
+        0x84: ("TermArg", "TermArg", "Target"),
+        0x85: ("TermArg", "TermArg", "Target"),
+        0x86: ("SuperName", "TermArg"),
+        0x87: ("SuperName",),
+        0x88: ("TermArg", "TermArg", "Target"),
+        0x89: ("TermArg", "ByteData", "TermArg", "ByteData", "TermArg", "TermArg"),
+        0x8E: ("NameOrRef",),
+        0x90: ("TermArg", "TermArg"),
+        0x91: ("TermArg", "TermArg"),
+        0x92: ("TermArg",),
+        0x93: ("TermArg", "TermArg"),
+        0x94: ("TermArg", "TermArg"),
+        0x95: ("TermArg", "TermArg"),
+        0x96: ("TermArg", "Target"),
+        0x97: ("TermArg", "Target"),
+        0x98: ("TermArg", "Target"),
+        0x99: ("TermArg", "Target"),
+        0x9C: ("TermArg", "TermArg", "Target"),
+        0x9D: ("TermArg", "SimpleName"),
+        0x9E: ("TermArg", "TermArg", "TermArg", "Target"),
+        0xA4: ("TermArg",),
+        0x5B12: ("NameOrRef", "Target"),
+        0x5B1F: ("TermArg",) * 6,
+        0x5B20: ("NameString", "SuperName"),
+        0x5B21: ("TermArg",),
+        0x5B22: ("TermArg",),
+        0x5B23: ("SuperName", "WordData"),
+        0x5B24: ("SuperName",),
+        0x5B25: ("SuperName", "TermArg"),
+        0x5B26: ("SuperName",),
+        0x5B27: ("SuperName",),
+        0x5B28: ("TermArg", "Target"),
+        0x5B29: ("TermArg", "Target"),
+        0x5B2A: ("SuperName",),
+        0x5B30: (),
+        0x5B31: (),
+        0x5B32: ("ByteData", "DWordData", "TermArg"),
+        0x5B33: ()
     }
-    EXT_OPCODE_ARITY = {
-        0x1F: 2,
-        0x20: 6,
-        0x21: 1,
-        0x22: 1,
-        0x24: 1,
-        0x25: 2,
-        0x26: 1,
-        0x27: 1,
-        0x28: 2,
-        0x29: 2,
-        0x30: 0,
-        0x31: 0,
-        0x33: 0
+    DATA_WIDTHS = {
+        "ByteData": 1,
+        "WordData": 2,
+        "DWordData": 4
     }
 
-    def _unwrap_conditional_blocks(self, raw, nodes, repairs, ssdt_raws, parsed_ssdts=None):
-        if not repairs or not ssdt_raws:
+    def _unwrap_conditional_blocks(self, raw, nodes, repairs, ssdts):
+        if not repairs or not ssdts:
             return raw, nodes, []
 
         else_starts = {node.start for node in nodes if node.kind == "Else"}
         blocks = {}
+
         for node in nodes:
             if node.kind == "If" and node.parent is None and node.end not in else_starts and not node.has_exec:
                 blocks[node.start] = node
@@ -216,32 +227,20 @@ class ACPIScope:
         if not block_by_device:
             return raw, nodes, []
 
+        repair_paths = {scope.path for scope in repairs}
         matched_blocks = set()
-        for scope in repairs:
+
+        for path in repair_paths:
             for device_path, block_start in block_by_device.items():
-                if scope.path[:len(device_path)] == device_path:
+                if path[:len(device_path)] == device_path:
                     matched_blocks.add(block_start)
 
         if not matched_blocks:
             return raw, nodes, []
 
-        known_paths = set(self.PREDEFINED_PATHS) | {()}
-        for node in nodes:
-            if not self.is_deferred(node):
-                self._add_known_paths(known_paths, node.declarations)
-
         targets_by_block = {}
-        for ssdt_index, ssdt_raw in enumerate(ssdt_raws):
-            if parsed_ssdts is not None and ssdt_index in parsed_ssdts:
-                ssdt_nodes = parsed_ssdts[ssdt_index]
-            else:
-                ssdt_nodes = self.parse_aml(ssdt_raw, bind=False)
-                if parsed_ssdts is not None:
-                    parsed_ssdts[ssdt_index] = ssdt_nodes
-
-            self._bind_nodes(ssdt_nodes, known_paths=known_paths)
-
-            for scope in self.find_unavailable_scopes(ssdt_nodes, known_paths=known_paths, defer_missing=True):
+        for _, _, missing in ssdts:
+            for scope in missing:
                 block_start = block_by_device.get(scope.path)
                 if block_start not in matched_blocks:
                     continue
@@ -249,15 +248,17 @@ class ACPIScope:
                 targets_by_block.setdefault(
                     block_start, {}).setdefault(scope.path, scope)
 
-        if not targets_by_block:
-            return raw, nodes, []
-
         unwrapped = []
         edits = []
+
         for start, scope_map in sorted(targets_by_block.items()):
+            if repair_paths.intersection(scope_map):
+                continue
+
             block = blocks[start]
             header_end = block.exec_spans[0][1]
             scopes = list(scope_map.values())
+
             unwrapped.append((block, header_end, scopes))
             edits.append((
                 block.start,
@@ -267,6 +268,9 @@ class ACPIScope:
                 self._get_common_prefix([scope.path[:-1] for scope in scopes]),
                 scopes
             ))
+
+        if not edits:
+            return raw, nodes, []
 
         updated = bytearray(raw)
         for start, end, replacement, _, _, _ in edits:
@@ -284,6 +288,7 @@ class ACPIScope:
         spans = [(block.start, block.end) for block, _, _ in unwrapped]
         static_counts = {}
         unwrapped_static = set()
+
         for node in updated_nodes:
             if self.is_deferred(node):
                 continue
@@ -329,6 +334,7 @@ class ACPIScope:
 
         raw = None
         ssdt_raws = []
+
         for item in entries:
             table_raw = item.get("raw") if isinstance(item, dict) else item
             if not isinstance(table_raw, bytes) or len(table_raw) < 36:
@@ -346,46 +352,31 @@ class ACPIScope:
             initial_nodes = self.parse_aml(raw)
             initial_repairs = self.find_unavailable_scopes(
                 initial_nodes, defer_missing=True)
+
             if not initial_repairs:
                 return []
 
-            parsed_ssdts = {}
+            ssdts = self._parse_ssdts(
+                raw, initial_nodes, initial_repairs, ssdt_raws)
             working_raw, nodes, unwrap_patches = self._unwrap_conditional_blocks(
-                raw, initial_nodes, initial_repairs, ssdt_raws, parsed_ssdts)
+                raw, initial_nodes, initial_repairs, ssdts)
+
+            repairs = initial_repairs
             if unwrap_patches:
                 repairs = self.find_unavailable_scopes(
                     nodes, defer_missing=True)
-            else:
-                repairs = initial_repairs
-
-            if not repairs and not unwrap_patches:
-                return []
+                if repairs:
+                    ssdts = self._parse_ssdts(
+                        working_raw, nodes, repairs, ssdt_raws)
 
             edits = []
             scope_patches = []
+
             if repairs:
-                known_paths = set(self.PREDEFINED_PATHS) | {()}
-                for node in nodes:
-                    if not self.is_deferred(node) and not self._find_enclosing_scope(node.start, repairs):
-                        self._add_known_paths(known_paths, node.declarations)
-
                 tables = [(working_raw, nodes)]
-                for ssdt_index, ssdt_raw in enumerate(ssdt_raws):
-                    ssdt_nodes = parsed_ssdts.get(ssdt_index)
-                    if ssdt_nodes is None:
-                        ssdt_nodes = self.parse_aml(ssdt_raw, bind=False)
-                    self._bind_nodes(ssdt_nodes, known_paths=known_paths)
-
-                    for node in ssdt_nodes:
-                        if not self.is_deferred(node):
-                            self._add_known_paths(
-                                known_paths, node.declarations)
-
-                    tables.append((ssdt_raw, ssdt_nodes))
-
-                edits = self._plan_scope_edits(working_raw, tables, repairs)
-                scope_patches = self._split_patches(
-                    working_raw, nodes, edits, repairs)
+                tables.extend((data, parsed) for data, parsed, _ in ssdts)
+                edits, scope_patches = self._plan_scope_patches(
+                    working_raw, tables, repairs)
         except RecursionError as error:
             raise UnsupportedScopeError(
                 "ACPI table nesting is too deep to process safely") from error
@@ -445,7 +436,52 @@ class ACPIScope:
                 prefix = path[:length]
                 if prefix in known_paths:
                     break
+
                 known_paths.add(prefix)
+
+    def _parse_ssdts(self, raw, nodes, repairs, ssdt_raws):
+        if not ssdt_raws:
+            return []
+
+        namespace = {}
+        for node in nodes:
+            if not self.is_deferred(node) and not self._find_enclosing_scope(node.start, repairs):
+                self._declare(namespace, node, raw)
+
+        tables = []
+        for data in ssdt_raws:
+            parsed = self.parse_aml(data, namespace)
+            missing = self.find_unavailable_scopes(
+                parsed, known_paths=namespace, defer_missing=True)
+            tables.append((data, parsed, missing))
+
+            if not missing:
+                for node in parsed:
+                    if not self.is_deferred(node):
+                        self._declare(namespace, node, data)
+
+        return tables
+
+    def _declare(self, namespace, node, raw):
+        arity = 0
+        if node.kind == "Method":
+            arity = raw[node.body - 1] & 7
+        elif node.kind == "Alias":
+            source, _ = self._parse_name_string(raw, node.start + 1, node.body)
+            for path in self._get_lookup_paths(node.context, source):
+                if path in namespace:
+                    arity = namespace[path]
+                    break
+
+        for path in node.declarations:
+            namespace[path] = arity
+
+            for depth in range(len(path) - 1, 0, -1):
+                prefix = path[:depth]
+                if prefix in namespace:
+                    break
+
+                namespace[prefix] = 0
 
     def _parse_pkg_length(self, raw, offset, limit):
         if offset >= limit:
@@ -584,19 +620,14 @@ class ACPIScope:
 
         return width
 
-    def _parse_field_list(self, raw, offset, end, kind, skip_expression=None):
+    def _parse_field_list(self, raw, offset, end, kind, skip_expression, context):
         _, offset = self._parse_name_string(raw, offset, end)
 
         if kind in {"IndexField", "BankField"}:
             _, offset = self._parse_name_string(raw, offset, end)
 
         if kind == "BankField":
-            if skip_expression is not None:
-                offset = skip_expression(offset, end)
-            elif offset < end and raw[offset] in self.SCALAR_OPCODE_SIZES:
-                offset += self.SCALAR_OPCODE_SIZES[raw[offset]]
-            else:
-                _, offset = self._parse_name_string(raw, offset, end)
+            offset = skip_expression(offset, end, context)
 
         if offset >= end:
             raise UnsupportedScopeError(
@@ -637,20 +668,21 @@ class ACPIScope:
 
         return tuple(fields), zero_offsets
 
-    def parse_aml(self, raw, bind=True):
-        if (
-            len(raw) < 36
-            or raw[:4] not in {b"DSDT", b"SSDT"}
-            or int.from_bytes(raw[4:8], "little") != len(raw)
-            or sum(raw) % 256
-        ):
+    def parse_aml(self, raw, namespace=None):
+        if (len(raw) < 36 or raw[:4] not in {b"DSDT", b"SSDT"} or int.from_bytes(raw[4:8], "little") != len(raw) or sum(raw) % 256):
             raise UnsupportedScopeError(
                 "Invalid or corrupted AML table (bad header, length, or checksum)")
 
-        method_arities = {b"_OSI": 1}
+        symbols = ChainMap(dict.fromkeys(self.PREDEFINED_PATHS, 0))
+        symbols[(b"_OSI",)] = 1
+        if namespace:
+            symbols.update(namespace)
+
+        externals = {}
+        controls = []
         nodes = []
 
-        def skip_target(offset, limit):
+        def skip_target(offset, limit, context):
             if offset >= limit:
                 raise UnsupportedScopeError(
                     "Unexpected end of AML table while reading target")
@@ -663,12 +695,12 @@ class ACPIScope:
                 return offset + 2
 
             if opcode in {0x71, 0x83, 0x88}:
-                return skip_expression(offset, limit)
+                return skip_expression(offset, limit, context)
 
             _, next_offset = self._parse_name_string(raw, offset, limit)
             return next_offset
 
-        def skip_expression(offset, limit):
+        def skip_expression(offset, limit, context):
             if offset >= limit:
                 raise UnsupportedScopeError(
                     "Unexpected end of AML table while reading expression")
@@ -679,6 +711,7 @@ class ACPIScope:
                 if offset + size > limit:
                     raise UnsupportedScopeError(
                         "Unexpected end of AML table while reading integer value")
+
                 return offset + size
 
             if 0x60 <= opcode <= 0x6E:
@@ -689,57 +722,94 @@ class ACPIScope:
                 if null_offset == -1:
                     raise UnsupportedScopeError(
                         "Unterminated string in AML table")
+
                 return null_offset + 1
 
             if opcode in {0x11, 0x12, 0x13}:
                 pkg_end, _ = self._parse_pkg_length(raw, offset + 1, limit)
                 return pkg_end
 
-            if opcode in {0x71, 0x8E}:
-                return skip_target(offset + 1, limit)
-
-            if opcode in self.SINGLE_BYTE_ARITY:
-                cursor = offset + 1
-                for _ in range(self.SINGLE_BYTE_ARITY[opcode]):
-                    cursor = skip_expression(cursor, limit)
-                return cursor
-
+            cursor = offset + 1
             if opcode == 0x5B:
-                if offset + 1 >= limit:
+                if cursor >= limit:
                     raise UnsupportedScopeError(
                         "Unexpected end of AML table after extended opcode prefix")
 
-                ext_opcode = raw[offset + 1]
-                if ext_opcode == 0x12:
-                    return skip_target(skip_target(offset + 2, limit), limit)
+                opcode = 0x5B00 | raw[cursor]
+                cursor += 1
 
-                if ext_opcode == 0x23:
-                    acquire_end = skip_target(offset + 2, limit) + 2
-                    if acquire_end > limit:
-                        raise UnsupportedScopeError(
-                            "Unexpected end of AML table in Acquire statement")
-                    return acquire_end
+            if opcode in self.EXPRESSION_ARGS:
+                for arg in self.EXPRESSION_ARGS[opcode]:
+                    if arg == "TermArg" or opcode == 0x5B2A:
+                        cursor = skip_expression(cursor, limit, context)
+                    elif arg == "NameString":
+                        _, cursor = self._parse_name_string(raw, cursor, limit)
+                    elif arg in self.DATA_WIDTHS:
+                        cursor += self.DATA_WIDTHS[arg]
+                        if cursor > limit:
+                            raise UnsupportedScopeError(
+                                "Unexpected end of AML table while reading {}".format(arg))
+                    else:
+                        cursor = skip_target(cursor, limit, context)
 
-                if ext_opcode == 0x32:
-                    return skip_expression(offset + 7, limit)
+                return cursor
 
-                if ext_opcode in self.EXT_OPCODE_ARITY:
-                    cursor = offset + 2
-                    for _ in range(self.EXT_OPCODE_ARITY[ext_opcode]):
-                        cursor = skip_expression(cursor, limit)
-                    return cursor
-
+            if opcode > 0xFF:
                 raise UnsupportedScopeError(
-                    "Unsupported extended AML opcode 0x5B {:#04X} at offset {:#X}".format(ext_opcode, offset))
+                    "Unsupported extended AML opcode 0x{:04X} at offset 0x{:X}".format(opcode, offset))
 
             name, cursor = self._parse_name_string(raw, offset, limit)
-            if name[2]:
-                for _ in range(method_arities.get(name[2][-1], 0)):
-                    cursor = skip_expression(cursor, limit)
+            for path in self._get_lookup_paths(context, name):
+                if path in symbols:
+                    arity = symbols[path]
+                elif path in externals:
+                    arity = externals[path]
+                else:
+                    continue
+
+                for _ in range(arity):
+                    cursor = skip_expression(cursor, limit, context)
+                break
 
             return cursor
 
+        def walk_control(node):
+            nonlocal symbols
+
+            symbols = symbols.new_child()
+            body = node.body
+            if node.kind != "Else":
+                body = skip_expression(body, node.end, node.context)
+                node.exec_spans.append((node.body, body))
+
+            walk_term_list(body, node.end, node)
+            symbols = symbols.parents
+
         def walk_term_list(offset, limit, owner):
+            context = ()
+            if owner is not None:
+                context = owner.path if owner.kind in self.SCOPE_OPENING_KINDS else owner.context
+
+            deferred = owner is not None and (
+                owner.deferred or owner.kind in self.CONTROL_KINDS)
+
+            def add_node(node):
+                node.parent = owner
+                node.context = context
+                node.deferred = deferred
+
+                if node.kind == "Scope":
+                    candidates = self._get_lookup_paths(context, node.name)
+                    node.path = next(
+                        (path for path in candidates if path in symbols), candidates[0])
+                else:
+                    if node.name is not None:
+                        node.path = self._resolve_direct_path(
+                            context, node.name)
+                    self._declare(symbols, node, raw)
+
+                nodes.append(node)
+
             while offset < limit:
                 opcode = raw[offset]
 
@@ -754,9 +824,14 @@ class ACPIScope:
                         raise UnsupportedScopeError(
                             "Unexpected end of AML table in External declaration")
 
-                    if raw[next_offset] == 0x08 and name[2]:
-                        method_arities.setdefault(
-                            name[2][-1], raw[next_offset + 1])
+                    path = self._resolve_direct_path(context, name)
+                    arity = raw[next_offset +
+                                1] if raw[next_offset] == 0x08 else 0
+                    if arity > 7:
+                        raise UnsupportedScopeError(
+                            "Invalid method argument count in External declaration")
+
+                    externals[path] = arity
 
                     offset = next_offset + 2
                     continue
@@ -765,9 +840,11 @@ class ACPIScope:
                     end, width = self._parse_pkg_length(raw, offset + 1, limit)
                     name, body = self._parse_name_string(
                         raw, offset + 1 + width, end)
+
                     node = AMLNode("Scope", offset, end, body, width, name)
-                    nodes.append(node)
+                    add_node(node)
                     walk_term_list(body, end, node)
+
                     if owner is not None and node.has_exec:
                         owner.has_exec = True
 
@@ -782,35 +859,27 @@ class ACPIScope:
                         raise UnsupportedScopeError(
                             "Unexpected end of AML table in Method header")
 
-                    if name[2]:
-                        method_arities[name[2][-1]] = raw[body] & 7
-
-                    nodes.append(AMLNode("Method", offset,
-                                 end, body + 1, width, name))
+                    add_node(AMLNode("Method", offset,
+                             end, body + 1, width, name))
                     offset = end
                     continue
 
-                if opcode in {0xA0, 0xA2}:
-                    kind = "If" if opcode == 0xA0 else "While"
+                if opcode in {0xA0, 0xA1, 0xA2}:
+                    kind = ("If", "Else", "While")[opcode - 0xA0]
                     end, width = self._parse_pkg_length(raw, offset + 1, limit)
                     body = offset + 1 + width
+
                     node = AMLNode(kind, offset, end, body, width, None)
-                    nodes.append(node)
-                    predicate_end = skip_expression(body, end)
-                    node.exec_spans.append((body, predicate_end))
-                    walk_term_list(predicate_end, end, node)
+                    add_node(node)
+
+                    if deferred or (kind == "If" and raw.startswith(b"\x00\x15", body, end)):
+                        walk_control(node)
+                    else:
+                        controls.append(node)
+
                     if kind == "While" and owner is not None:
                         owner.has_exec = True
 
-                    offset = end
-                    continue
-
-                if opcode == 0xA1:
-                    end, width = self._parse_pkg_length(raw, offset + 1, limit)
-                    body = offset + 1 + width
-                    node = AMLNode("Else", offset, end, body, width, None)
-                    nodes.append(node)
-                    walk_term_list(body, end, node)
                     offset = end
                     continue
 
@@ -822,8 +891,9 @@ class ACPIScope:
                             "Unexpected end of AML table in Name declaration")
 
                     is_literal = raw[body] in self.LITERAL_OPCODES
-                    end = skip_expression(body, limit)
-                    nodes.append(AMLNode("Name", offset, end, body, 0, name))
+                    end = skip_expression(body, limit, context)
+                    add_node(AMLNode("Name", offset, end, body, 0, name))
+
                     if not is_literal and owner is not None:
                         owner.has_exec = True
 
@@ -834,18 +904,18 @@ class ACPIScope:
                     _, source_end = self._parse_name_string(
                         raw, offset + 1, limit)
                     name, end = self._parse_name_string(raw, source_end, limit)
-                    nodes.append(
-                        AMLNode("Alias", offset, end, source_end, 0, name))
+
+                    add_node(AMLNode("Alias", offset, end, source_end, 0, name))
                     offset = end
                     continue
 
                 if opcode in {0x8A, 0x8B, 0x8C, 0x8D, 0x8F}:
-                    name_offset = skip_expression(offset + 1, limit)
-                    name_offset = skip_expression(name_offset, limit)
+                    name_offset = skip_expression(offset + 1, limit, context)
+                    name_offset = skip_expression(name_offset, limit, context)
                     name, end = self._parse_name_string(
                         raw, name_offset, limit)
-                    nodes.append(
-                        AMLNode("CreateField", offset, end, offset, 0, name))
+
+                    add_node(AMLNode("CreateField", offset, end, offset, 0, name))
                     offset = end
                     continue
 
@@ -865,8 +935,9 @@ class ACPIScope:
                                 "Unexpected end of AML table in device or resource header")
 
                         node = AMLNode(kind, offset, end, body, width, name)
-                        nodes.append(node)
+                        add_node(node)
                         walk_term_list(body, end, node)
+
                         if owner is not None and node.has_exec:
                             owner.has_exec = True
 
@@ -878,11 +949,12 @@ class ACPIScope:
                         end, width = self._parse_pkg_length(
                             raw, offset + 2, limit)
                         body = offset + 2 + width
+
                         node = AMLNode(field_kind, offset,
                                        end, body, width, None)
-                        node.fields, _ = self._parse_field_list(
-                            raw, body, end, field_kind, skip_expression)
-                        nodes.append(node)
+                        node.fields, node.zero_offsets = self._parse_field_list(
+                            raw, body, end, field_kind, skip_expression, context)
+                        add_node(node)
                         offset = end
                         continue
 
@@ -893,10 +965,11 @@ class ACPIScope:
                             raise UnsupportedScopeError(
                                 "Unexpected end of AML table in OperationRegion declaration")
 
-                        end = skip_expression(body + 1, limit)
-                        end = skip_expression(end, limit)
-                        nodes.append(AMLNode("OperationRegion",
-                                     offset, end, body, 0, name))
+                        end = skip_expression(body + 1, limit, context)
+                        end = skip_expression(end, limit, context)
+
+                        add_node(AMLNode("OperationRegion",
+                                 offset, end, body, 0, name))
                         offset = end
                         continue
 
@@ -905,9 +978,10 @@ class ACPIScope:
                             raw, offset + 2, limit)
                         end = body
                         for _ in range(3):
-                            end = skip_expression(end, limit)
-                        nodes.append(AMLNode("DataTableRegion",
-                                     offset, end, body, 0, name))
+                            end = skip_expression(end, limit, context)
+
+                        add_node(AMLNode("DataTableRegion",
+                                 offset, end, body, 0, name))
                         offset = end
                         continue
 
@@ -918,34 +992,37 @@ class ACPIScope:
                             raise UnsupportedScopeError(
                                 "Unexpected end of AML table in Mutex declaration")
 
-                        nodes.append(
-                            AMLNode("Mutex", offset, body + 1, body, 0, name))
+                        add_node(AMLNode("Mutex", offset,
+                                 body + 1, body, 0, name))
                         offset = body + 1
                         continue
 
                     if ext_opcode == 0x02:
                         name, body = self._parse_name_string(
                             raw, offset + 2, limit)
-                        nodes.append(
-                            AMLNode("Event", offset, body, body, 0, name))
+
+                        add_node(AMLNode("Event", offset, body, body, 0, name))
                         offset = body
                         continue
 
                     if ext_opcode == 0x13:
                         name_offset = offset + 2
                         for _ in range(3):
-                            name_offset = skip_expression(name_offset, limit)
+                            name_offset = skip_expression(
+                                name_offset, limit, context)
+
                         name, end = self._parse_name_string(
                             raw, name_offset, limit)
-                        nodes.append(
+
+                        add_node(
                             AMLNode("CreateField", offset, end, offset, 0, name))
                         offset = end
                         continue
 
-                if opcode in {0xA5, 0x9F}:
+                if opcode in {0xA5, 0x9F, 0xCC}:
                     statement_end = offset + 1
                 else:
-                    statement_end = skip_expression(offset, limit)
+                    statement_end = skip_expression(offset, limit, context)
 
                 if owner is not None:
                     owner.has_exec = True
@@ -954,63 +1031,19 @@ class ACPIScope:
                 offset = statement_end
 
         walk_term_list(36, len(raw), None)
-        if bind:
-            self._bind_nodes(nodes)
+
+        for node in controls:
+            walk_control(node)
+
+        nodes.sort(key=lambda node: node.start)
+
         return nodes
-
-    def _bind_nodes(self, nodes, known_paths=()):
-        stack = []
-        known = set(self.PREDEFINED_PATHS) | {()}
-        if known_paths:
-            known.update(known_paths)
-
-        for node in nodes:
-            if stack and node.start <= stack[-1].start:
-                raise UnsupportedScopeError(
-                    "Invalid AML structure: node offsets are out of order")
-
-            while stack and node.start >= stack[-1].end:
-                stack.pop()
-
-            parent = stack[-1] if stack else None
-            node.parent = parent
-            if parent is not None and node.end > parent.end:
-                raise UnsupportedScopeError(
-                    "Invalid AML structure: block extends past its parent")
-
-            if parent is None:
-                node.context = ()
-                node.deferred = False
-            else:
-                if parent.kind in self.SCOPE_OPENING_KINDS:
-                    node.context = parent.path
-                else:
-                    node.context = parent.context
-                node.deferred = parent.deferred or parent.kind in self.CONTROL_KINDS
-
-            if node.name is not None:
-                if node.kind == "Scope":
-                    candidates = self._get_lookup_paths(
-                        node.context, node.name)
-                    node.path = candidates[0]
-                    for candidate in candidates:
-                        if candidate in known:
-                            node.path = candidate
-                            break
-                else:
-                    node.path = self._resolve_direct_path(
-                        node.context, node.name)
-
-            if not node.deferred:
-                self._add_known_paths(known, node.declarations)
-
-            if node.width:
-                stack.append(node)
 
     def find_unavailable_scopes(self, nodes, guarded_ranges=(), known_paths=(), defer_missing=False):
         known = set(self.PREDEFINED_PATHS) | {()}
         if known_paths:
             known.update(known_paths)
+
         aliases = set()
         missing_scopes = []
         skip_until = 0
@@ -1091,13 +1124,9 @@ class ACPIScope:
 
             multi_count = raw[cursor - 1] if cursor >= lower_bound + 2 else 0
             for prefix_len, prefix_opcode, segment_count in ((1, 0x2E, 2), (2, 0x2F, multi_count)):
-                if (
-                    cursor - prefix_len < lower_bound
-                    or raw[cursor - prefix_len] != prefix_opcode
-                    or back_count >= segment_count
-                    or (prefix_opcode == 0x2F and segment_count < 3)
-                    or cursor + 4 * segment_count > upper_bound
-                ):
+                if (cursor - prefix_len < lower_bound or raw[cursor - prefix_len] != prefix_opcode or
+                        back_count >= segment_count or (prefix_opcode == 0x2F and segment_count < 3) or
+                        cursor + 4 * segment_count > upper_bound):
                     continue
 
                 try:
@@ -1175,11 +1204,11 @@ class ACPIScope:
                                 if not name[0] and not name[1] and len(name[2]) == 1:
                                     matched_upward = []
                                     for depth in range(len(context), -1, -1):
-                                        candidate_path = context[:depth] + \
-                                            name[2]
+                                        candidate_path = context[:depth] + name[2]
                                         if candidate_path in known_paths:
                                             matched_upward.append(
                                                 candidate_path)
+
                                     if matched_upward:
                                         candidates = matched_upward
                             except UnsupportedScopeError:
@@ -1209,6 +1238,7 @@ class ACPIScope:
 
                                 receiver = self._find_enclosing_scope(
                                     pos, repairs) if table_index == 0 else None
+
                                 if table_index == 0 and receiver is not None and target_scope.start in suppliers[receiver.start]:
                                     pass
                                 elif table_index > 0:
@@ -1258,11 +1288,10 @@ class ACPIScope:
                 declaration) if ancestor.kind in self.CONTROL_KINDS]
             source_scope = self._find_enclosing_scope(
                 declaration.start, repairs)
-            if (
-                (not enclosing_controls and source_scope is None)
-                or any(control.kind != "If" for control in enclosing_controls)
-                or (source_scope is not None and source_scope.end > scope.start)
-            ):
+
+            if ((not enclosing_controls and source_scope is None) or
+                    any(control.kind != "If" for control in enclosing_controls) or
+                    (source_scope is not None and source_scope.end > scope.start)):
                 raise UnsupportedScopeError(
                     "Target device must only be wrapped in If blocks")
 
@@ -1272,13 +1301,8 @@ class ACPIScope:
 
                 has_static_owner = False
                 for path, owner in declarations.get(opened_scope.path, ()):
-                    if (
-                        path == opened_scope.path
-                        and owner.table == 0
-                        and owner.start < opened_scope.start
-                        and not self.is_deferred(owner)
-                        and self._find_enclosing_scope(owner.start, repairs) is None
-                    ):
+                    if (path == opened_scope.path and owner.table == 0 and owner.start < opened_scope.start and
+                            not self.is_deferred(owner) and self._find_enclosing_scope(owner.start, repairs) is None):
                         has_static_owner = True
                         break
 
@@ -1320,6 +1344,7 @@ class ACPIScope:
 
                 exports = [
                     node for node in dsdt_nodes if target_scope.body <= node.start < target_scope.end]
+
                 for node in exports:
                     if node.name is not None and node.kind != "Scope":
                         if node.name[:2] != (False, 0) or len(node.name[2]) != 1:
@@ -1346,12 +1371,23 @@ class ACPIScope:
                         raise UnsupportedScopeError(
                             "Moving this Scope would conflict with an existing declaration")
 
+                has_static_target = any(
+                    not self.is_deferred(owner) and (
+                        owner.table != 0 or self._find_enclosing_scope(owner.start, repairs) is None)
+                    for _, owner in declarations[target_scope.path]
+                )
+
                 for _, ssdt_nodes in tables[1:]:
                     for node in ssdt_nodes:
-                        if node.kind == "Scope" and not self.is_deferred(node):
-                            if any(node.path[:len(export_path)] == export_path for export_path in export_paths):
-                                raise UnsupportedScopeError(
-                                    "An SSDT opens a Scope on an object inside this Scope, so it cannot be delayed")
+                        if node.kind != "Scope" or self.is_deferred(node):
+                            continue
+
+                        if (not has_static_target and node.path == target_scope.path and len(self._get_lookup_paths(node.context, node.name)) == 1):
+                            break
+
+                        if any(node.path[:len(export_path)] == export_path for export_path in export_paths):
+                            raise UnsupportedScopeError(
+                                "An SSDT opens a Scope on an object inside this Scope, so it cannot be delayed")
 
                 self._check_early_consumers(
                     consumer_spans, target_scope, export_paths, repairs, suppliers, known_paths)
@@ -1403,6 +1439,7 @@ class ACPIScope:
 
             condref_target = b"^" + \
                 self._encode_name_path((context[-1],) + relative_path)
+
             return self._wrap_package(b"\xa0", b"\x5b\x12" + condref_target + b"\x00" + inner_scope, width)
 
         if mode == "condref_short":
@@ -1424,13 +1461,7 @@ class ACPIScope:
                 producer = ancestor
                 break
 
-        if (
-            producer is None
-            or producer.kind != "If"
-            or producer.end != first.start
-            or producer.parent is not first.parent
-            or producer.has_exec
-        ):
+        if (producer is None or producer.kind != "If" or producer.end != first.start or producer.parent is not first.parent or producer.has_exec):
             return None
 
         for scope in group:
@@ -1528,6 +1559,7 @@ class ACPIScope:
                             raw, group, context, mode, declarations, start, prefix_length,
                             separate_first=False, align_all=True, align_last=True
                         )
+
                         if inner is None:
                             continue
 
@@ -1599,6 +1631,7 @@ class ACPIScope:
                     raw, group, context, mode, declarations, start, len(head),
                     separate_first=bool(prefix_bytes), align_all=not suffix_bytes, align_last=not needs_trailing_noop
                 )
+
                 if body is None:
                     continue
 
@@ -1618,12 +1651,11 @@ class ACPIScope:
     def _compact_isolated_scope(self, raw, scope, nodes):
         inner_nodes = [node for node in nodes if scope.start <
                        node.start < scope.end and node.width]
+
         removed_spans = []
         for node in inner_nodes:
             if node.kind in self.FIELD_KINDS:
-                _, zero_offsets = self._parse_field_list(
-                    raw, node.body, node.end, node.kind)
-                removed_spans.extend(zero_offsets)
+                removed_spans.extend(node.zero_offsets)
 
         if not removed_spans:
             return None
@@ -1642,6 +1674,7 @@ class ACPIScope:
             shift = sum(span_end - span_start for span_start,
                         span_end in removed_spans if span_end <= node.start)
             opcode_len = self.OPCODE_LENGTHS[node.kind]
+
             try:
                 encoded_length = self._encode_pkg_length(
                     (node.end - node.start - opcode_len) - delta, node.width)
@@ -1750,17 +1783,20 @@ class ACPIScope:
             if chunk[:1] in self.CONTROL_OPCODES:
                 middle_parts.append(b"\xa3")
             middle_parts.append(chunk)
+
         middle_bytes = b"".join(middle_parts)
 
         merged_parts = []
         for scope in group:
             if scope.path == target_path:
                 merged_parts.append(raw[scope.body:scope.end])
+
         for scope in descendants:
             relative_name = self._encode_name_path(
                 scope.path[len(target_path):])
             merged_parts.append(self._wrap_package(
                 b"\x10", relative_name + raw[scope.body:scope.end]))
+
         merged_body = b"".join(merged_parts)
 
         min_trailing = 1 if raw[last.end:last.end +
@@ -1796,6 +1832,117 @@ class ACPIScope:
 
         return None
 
+    def _scope_header(self, path, span):
+        name = self._encode_name_path(path)
+        for width in range(1, 5):
+            try:
+                return b"\x10" + self._encode_pkg_length(span - 1, width) + name
+            except UnsupportedScopeError:
+                continue
+
+        raise UnsupportedScopeError("Encoded AML Scope is too large")
+
+    def _pack_adjacent_guards(self, raw, first, parent, nodes_by_start, declarations, aliases):
+        neighbors = []
+        end = first.end
+
+        while raw[end:end + 1] in self.CONTROL_OPCODES:
+            block = nodes_by_start.get(end)
+            if (not block or block.kind != "If" or block.parent is not None or block.has_exec or len(block.exec_spans) != 1):
+                return None
+
+            scope = nodes_by_start.get(block.exec_spans[0][1])
+            if (not scope or scope.kind != "Scope" or scope.parent is not block or
+                    scope.end != block.end or scope.path[:-2] != parent[:-1] or
+                    scope.path[:-1] in aliases or scope.path in aliases):
+                return None
+
+            target = b"\\" + self._encode_name_path(scope.path)
+            if raw[block.body:scope.start] != b"\x5b\x12" + target + b"\x00":
+                return None
+
+            neighbors.append(scope)
+            end = block.end
+
+        if not neighbors:
+            return None
+
+        prefix = self._scope_header(parent, end - first.start)
+        prefix += self._build_scope_guard(raw, first,
+                                          parent, "condref_short", declarations) + b"\xa3"
+
+        edits = []
+        for scope in neighbors:
+            block = scope.parent
+            start = first.start + len(prefix) if not edits else block.start
+
+            name = b"^" + self._encode_name_path(scope.path[-2:])
+            size = scope.width + len(name) + scope.end - scope.body
+            header = b"\x10" + \
+                self._encode_pkg_length(size, scope.width) + name
+
+            predicate = raw[block.body:scope.start]
+            available = scope.body - start - 1 - block.width - len(header)
+
+            if not edits and len(predicate) > available:
+                predicate = b"\x5b\x12" + name + b"\x00"
+
+            if len(predicate) > available:
+                return None
+
+            header = b"\xa3" * (available - len(predicate)) + header
+            if not edits:
+                length = self._encode_pkg_length(
+                    block.end - start - 1, block.width)
+                data = prefix + b"\xa0" + length + predicate + header
+                edits.append((first.start, scope.body, data,
+                             "guard", parent, [first]))
+            else:
+                edits.append((scope.start, scope.body, header,
+                             "rebase", parent[:-1], [scope]))
+
+        return edits
+
+    def _separate_repeated_scope(self, raw, earlier, later, nodes_by_start, declarations, aliases):
+        start, end, _, kind, parent, pair = earlier
+        tail_start, tail_end, _, tail_kind, context, siblings = later
+
+        if kind != "guard" or len(pair) != 2 or tail_kind != "defer":
+            return None
+
+        first, repeat = pair
+        if (first.parent is not None or first.path != repeat.path or first.end >= repeat.start or
+                parent != first.path[:-1] or context != parent[:-1] or
+                tail_start != end or tail_start != siblings[0].start or tail_end != siblings[-1].end or
+                any(scope.parent is not None or scope.path[:-2] != context for scope in siblings) or
+                raw[tail_end:tail_end + 1] in self.CONTROL_OPCODES):
+            return None
+
+        early = self._pack_adjacent_guards(
+            raw, first, parent, nodes_by_start, declarations, aliases)
+        if not early:
+            return None
+
+        span = tail_end - repeat.start
+        head = self._scope_header(context, span)
+        guard = self._build_scope_guard(
+            raw, repeat, parent, "condref_short", declarations)
+        head += self._wrap_package(b"\x10", parent[-1] + guard)
+
+        body = self._pack_guarded_members(
+            raw, siblings, context, "if_one", declarations, repeat.start, len(
+                head),
+            separate_first=True, align_all=True, align_last=True
+        )
+
+        if body is None or len(head) + len(body) != span:
+            return None
+
+        if sum(len(edit[2]) for edit in early) + span >= tail_end - start:
+            return None
+
+        return early + [(repeat.start, tail_end, head + body, "defer", context, [repeat] + siblings)]
+
     def _collect_static_scope_run(self, siblings, start_index, step, repairs):
         run = []
         index = start_index
@@ -1808,6 +1955,7 @@ class ACPIScope:
             if run:
                 if node.path != run[-1].path:
                     break
+
                 expected_adjacent = node.start == run[-1].end if step > 0 else node.end == run[-1].start
                 if not expected_adjacent:
                     break
@@ -1817,7 +1965,7 @@ class ACPIScope:
 
         return list(reversed(run)) if step < 0 else run
 
-    def _plan_scope_edits(self, raw, tables, repairs):
+    def _plan_scope_patches(self, raw, tables, repairs):
         nodes = tables[0][1]
         declarations = {path: [] for path in self.PREDEFINED_PATHS}
         aliases = set()
@@ -1870,6 +2018,7 @@ class ACPIScope:
             for scope in repairs[repair_index + 1:]:
                 if scope.start != group[-1].end or scope.parent is not first.parent or scope.path in group_paths:
                     break
+
                 group.append(scope)
                 group_paths.add(scope.path)
 
@@ -1911,11 +2060,11 @@ class ACPIScope:
                         deep_context = self._get_common_prefix(parent_paths)
                         static_context = self._find_static_ancestor(
                             parent_paths, window_start, declarations, static_paths, aliases)
-                        can_use_conditional_context = (
-                            len(deep_context) > len(static_context)
-                            and all(scope.path[:-1] == deep_context for scope in group)
-                            and not any(deep_context[:depth] in aliases for depth in range(1, len(deep_context) + 1))
-                        )
+
+                        can_use_conditional_context = (len(deep_context) > len(static_context) and
+                                                       all(scope.path[:-1] == deep_context for scope in group) and
+                                                       not any(deep_context[:depth] in aliases for depth in range(1, len(deep_context) + 1)))
+
                         if can_use_conditional_context:
                             chosen_edit = self._pack_hoisted_scopes(
                                 raw, window_start, window_end, [], group, [
@@ -1928,6 +2077,7 @@ class ACPIScope:
                                      suffix_scopes] + [scope.path[:-1] for scope in group]
                     static_context = self._find_static_ancestor(
                         context_paths, window_start, declarations, static_paths, aliases)
+
                     if static_context:
                         chosen_edit = self._pack_hoisted_scopes(
                             raw, window_start, window_end, prefix_scopes, group, suffix_scopes, static_context, declarations
@@ -1952,14 +2102,31 @@ class ACPIScope:
                             break
 
             if chosen_edit is None:
-                raise UnsupportedScopeError(
-                    "{}: Not enough space to patch this Scope safely in place".format(self.format_acpi_path(first.path)))
+                raise UnsupportedScopeError("{}: Not enough space to patch this Scope safely in place".format(
+                    self.format_acpi_path(first.path)))
 
             used_ranges.append((chosen_edit[0], chosen_edit[1]))
             edits.append(chosen_edit)
             repair_index += len(group)
 
-        return edits
+        compact = []
+        try:
+            for edit in edits:
+                separate = compact and self._separate_repeated_scope(
+                    raw, compact[-1], edit, nodes_by_start, declarations, aliases)
+                if separate:
+                    compact[-1:] = separate
+                else:
+                    compact.append(edit)
+
+            if compact != edits:
+                rebased = [group[0] for _, _, _, kind, _,
+                           group in compact if kind == "rebase"]
+                return compact, self._split_patches(raw, nodes, compact, repairs + rebased)
+        except UnsupportedScopeError:
+            pass
+
+        return edits, self._split_patches(raw, nodes, edits, repairs)
 
     def _is_safe_replacement(self, buffer_bytes, target_bytes, find_bytes, replace_bytes):
         if not find_bytes:
@@ -1972,6 +2139,7 @@ class ACPIScope:
         while pos != -1:
             if target_bytes[pos:pos + pattern_length] != replace_bytes:
                 return False
+
             found = True
             pos = buffer_bytes.find(find_bytes, pos + pattern_length)
 
@@ -1987,6 +2155,7 @@ class ACPIScope:
         while pos != -1:
             if target_bytes[pos:pos + pattern_length] != replace_bytes:
                 return False
+
             pos = raw.find(find_bytes, pos + pattern_length)
 
         return True
@@ -2037,6 +2206,16 @@ class ACPIScope:
         return matched_scopes
 
     def _patch_comment(self, edit_kind, context, group, matched_scopes):
+        if edit_kind == "rebase":
+            scopes = matched_scopes or group
+            if len(scopes) == 1:
+                return "Rebase guarded ACPI Scope for {}".format(self.format_acpi_path(scopes[0].path))
+
+            return "Rebase guarded ACPI Scopes under {} ({})".format(
+                self.format_acpi_path(context),
+                self._format_scope_list(scopes, context)
+            )
+
         if edit_kind in {"extend_if", "unwrap"}:
             target_scopes = group
         else:
@@ -2055,6 +2234,7 @@ class ACPIScope:
 
         base_path = self._get_common_prefix(
             [scope.path[:-1] for scope in target_scopes]) or context
+
         return "Fix ACPI Scope lookup error under {} ({})".format(
             self.format_acpi_path(base_path),
             self._format_scope_list(target_scopes, base_path)
@@ -2064,6 +2244,7 @@ class ACPIScope:
         target_buffer = bytearray(raw)
         for edit in edits:
             target_buffer[edit[0]:edit[1]] = edit[2]
+
         target_bytes = bytes(target_buffer)
 
         headers_by_start = {
@@ -2124,11 +2305,9 @@ class ACPIScope:
                     else:
                         header_end = header_node.body
 
-                    if header_end <= limit_high and (
-                        header_node.kind == "If"
-                        or patch_end <= header_node.start + 1 + header_node.width
-                        or edit_kind == "guard"
-                    ):
+                    if header_end <= limit_high and (header_node.kind == "If" or
+                                                     patch_end <= header_node.start + 1 + header_node.width or
+                                                     edit_kind == "guard"):
                         patch_end = max(patch_end, header_end)
 
                 right_cap = min(limit_high, patch_end + 16)
@@ -2156,6 +2335,7 @@ class ACPIScope:
                 current_bytes = current_bytes.replace(
                     find_bytes, replace_bytes)
                 previous_end = patch_end
+
                 patches.append({
                     "Comment": comment,
                     "Find": find_bytes,
@@ -2171,16 +2351,13 @@ class ACPIScope:
                 right_cap = min(len(raw), patch_end + 16)
 
                 while not is_safe_window(patch_start, patch_end):
-                    can_expand_right = (
-                        patch_end < len(raw)
-                        and current_bytes[patch_end] == target_bytes[patch_end]
-                        and raw[patch_end] == target_bytes[patch_end]
-                    )
-                    can_expand_left = (
-                        patch_start > 36
-                        and current_bytes[patch_start - 1] == target_bytes[patch_start - 1]
-                        and raw[patch_start - 1] == target_bytes[patch_start - 1]
-                    )
+                    can_expand_right = (patch_end < len(raw) and
+                                        current_bytes[patch_end] == target_bytes[patch_end] and
+                                        raw[patch_end] == target_bytes[patch_end])
+                    can_expand_left = (patch_start > 36 and
+                                       current_bytes[patch_start - 1] == target_bytes[patch_start - 1] and
+                                       raw[patch_start - 1] == target_bytes[patch_start - 1])
+
                     if patch_end < right_cap and can_expand_right:
                         patch_end += 1
                     elif can_expand_right or can_expand_left:
@@ -2200,6 +2377,7 @@ class ACPIScope:
                     edit_kind, context, group, matched_scopes)
                 current_bytes = current_bytes.replace(
                     find_bytes, replace_bytes)
+
                 patches.append({
                     "Comment": comment,
                     "Find": find_bytes,
