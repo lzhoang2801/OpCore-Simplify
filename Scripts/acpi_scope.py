@@ -824,14 +824,15 @@ class ACPIScope:
                         raise UnsupportedScopeError(
                             "Unexpected end of AML table in External declaration")
 
-                    path = self._resolve_direct_path(context, name)
-                    arity = raw[next_offset +
-                                1] if raw[next_offset] == 0x08 else 0
+                    arity = raw[next_offset + 1] if raw[next_offset] == 0x08 else 0
                     if arity > 7:
                         raise UnsupportedScopeError(
                             "Invalid method argument count in External declaration")
 
-                    externals[path] = arity
+                    _, parent_prefixes, _ = name
+                    if parent_prefixes <= len(context):
+                        path = self._resolve_direct_path(context, name)
+                        externals[path] = arity
 
                     offset = next_offset + 2
                     continue
