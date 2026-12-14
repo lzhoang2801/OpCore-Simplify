@@ -1452,27 +1452,53 @@ class ACPIScope:
 
         return self._wrap_package(b"\xa0", b"\x01" + inner_scope, width)
 
-    def _extend_producer_if(self, raw, nodes, group, providers, nodes_by_start):
+    def _extend_producer_if(self, raw, nodes, group, providers, nodes_by_start, declarations):
         first = group[0]
         last = group[-1]
 
-        producer = None
-        for ancestor in self.iter_ancestors(providers[first.start]):
-            if ancestor.kind in self.CONTROL_KINDS:
-                producer = ancestor
-                break
+        module_controls = {}
+        for node in nodes:
+            if node.kind in self.MODULE_CONTROL_KINDS and not self.is_deferred(node):
+                module_controls[node.end] = node
 
-        if (producer is None or producer.kind != "If" or producer.end != first.start or producer.parent is not first.parent or producer.has_exec):
+        guard = module_controls.get(first.start)
+        if guard is None or guard.kind != "If" or guard.parent is not first.parent or guard.has_exec:
             return None
 
         for scope in group:
-            scope_producer = None
-            for ancestor in self.iter_ancestors(providers[scope.start]):
-                if ancestor.kind in self.CONTROL_KINDS:
-                    scope_producer = ancestor
-                    break
+            device = providers[scope.start]
+            producer = next((ancestor for ancestor in self.iter_ancestors(
+                device) if ancestor.kind in self.CONTROL_KINDS), None)
 
-            if scope_producer is not producer and self._find_enclosing_scope(providers[scope.start].start, group) is None:
+            if producer is guard or self._find_enclosing_scope(device.start, group):
+                continue
+
+            parent = device.parent
+            if (len(group) != 1 or producer is None or self.is_deferred(producer) or
+                    parent.kind != "Device" or parent.parent is not producer or parent.path != scope.path[:-1]):
+                return None
+
+            if not any(node.parent is guard and node.kind == "Scope" and node.path == parent.path for node in nodes):
+                return None
+
+            predicate = raw[guard.body:guard.exec_spans[0][1]]
+            if predicate != raw[producer.body:producer.exec_spans[0][1]]:
+                return None
+
+            if (len(predicate) < 6 or predicate[0] != 0x93 or
+                    self.SCALAR_OPCODE_SIZES.get(predicate[5]) != len(predicate) - 5):
+                return None
+
+            name = predicate[1:5]
+            owners = declarations.get((name,), ())
+            if len(owners) != 1 or any(len(path) > 1 and path[-1] == name for path in declarations):
+                return None
+
+            path, field = owners[0]
+            if path != (name,) or field.kind != "Field" or field.table or self.is_deferred(field) or field.start >= producer.start:
+                return None
+
+            if raw.count(name, producer.body, guard.start) != raw.count(b"\x93" + name, producer.body, guard.start):
                 return None
 
         next_byte = raw[last.end:last.end + 1]
@@ -1481,30 +1507,25 @@ class ACPIScope:
 
         if next_byte in {b"\xa0", b"\xa2"}:
             following_node = nodes_by_start.get(last.end)
-            if not following_node or following_node.context != producer.context:
+            if not following_node or following_node.context != guard.context:
                 return None
 
-        module_controls = {}
-        for node in nodes:
-            if node.kind in self.MODULE_CONTROL_KINDS and not self.is_deferred(node):
-                module_controls[node.end] = node
-
-        previous_control = module_controls.get(producer.start)
+        previous_control = module_controls.get(guard.start)
         while previous_control is not None:
-            if previous_control.context != producer.context:
+            if previous_control.context != guard.context:
                 return None
             previous_control = module_controls.get(previous_control.start)
 
         try:
             new_length = self._encode_pkg_length(
-                last.end - producer.start - 1, producer.width)
+                last.end - guard.start - 1, guard.width)
         except UnsupportedScopeError:
             return None
 
-        replacement = bytearray(raw[producer.start:last.end])
-        replacement[1:1 + producer.width] = new_length
+        replacement = bytearray(raw[guard.start:last.end])
+        replacement[1:1 + guard.width] = new_length
 
-        return producer.start, last.end, bytes(replacement), "extend_if", producer.context, group
+        return guard.start, last.end, bytes(replacement), "extend_if", guard.context, group
 
     def _pack_guarded_members(self, raw, group, context, mode, declarations, start, prefix_length, separate_first, align_all, align_last):
         packed = bytearray()
@@ -2028,7 +2049,7 @@ class ACPIScope:
             last_index = siblings.index(group[-1])
 
             chosen_edit = self._extend_producer_if(
-                raw, nodes, group, providers, nodes_by_start)
+                raw, nodes, group, providers, nodes_by_start, declarations)
             if chosen_edit and not is_range_free(chosen_edit[0], chosen_edit[1]):
                 chosen_edit = None
 
