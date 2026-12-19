@@ -450,15 +450,6 @@ kexts = [
         }
     ),
     KextInfo(
-        name="RealtekBluetoothFirmware",
-        description="Uploads firmware to enable Realtek Bluetooth support",
-        category="Bluetooth",
-        github_repo={
-            "owner": "thegwchr",
-            "repo": "RealtekBluetoothFirmware"
-        }
-    ),
-    KextInfo(
         name="AppleIGB",
         description="Provides support for Intel's IGB Ethernet controllers",
         category="Ethernet",

@@ -199,9 +199,6 @@ class KextMaestro:
             elif usb_id in pci_data.IntelBluetoothIDs:
                 selected_kexts.extend(
                     ("IntelBluetoothFirmware", "IntelBTPatcher", "IntelBluetoothInjector", "BlueToolFixup"))
-            elif usb_id in pci_data.RealtekBluetoothIDs:
-                selected_kexts.extend(
-                    ("RealtekBluetoothFirmware", "BlueToolFixup"))
             elif usb_id in pci_data.BluetoothIDs[-1]:
                 selected_kexts.append("BlueToolFixup")
 
