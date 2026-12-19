@@ -346,7 +346,7 @@ class KextMaestro:
                 if controller_props.get("Device ID") in pci_data.RealtekCardReaderIDs[5:]:
                     selected_kexts.append("Sinetek-rtsx")
                 else:
-                    selected_kexts.append("RealtekCardReader")
+                    selected_kexts.append("RealtekCardReaderFriend")
 
         for controller_name, controller_props in hardware_report.get("Storage Controllers", {}).items():
             if controller_props.get("Device ID") == "1C5C-174A":

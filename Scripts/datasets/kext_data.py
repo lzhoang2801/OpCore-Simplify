@@ -827,17 +827,17 @@ kexts = [
         category="Card Reader",
         conflict_group_id="RealtekCardReader",
         github_repo={
-            "owner": "Baio1977",
+            "owner": "0xFireWolf",
             "repo": "RealtekCardReader"
         }
     ),
     KextInfo(
         name="RealtekCardReaderFriend",
-        description="Makes System Information recognize your Realtek card reader",
+        description="Makes System Information recognize your Realtek card reader as a native one",
         category="Card Reader",
         requires_kexts=["Lilu", "RealtekCardReader"],
         github_repo={
-            "owner": "Baio1977",
+            "owner": "0xFireWolf",
             "repo": "RealtekCardReaderFriend"
         }
     ),
