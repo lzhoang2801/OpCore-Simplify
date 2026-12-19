@@ -95,10 +95,6 @@ kexts = [
         github_repo={
             "owner": "ChefKissInc",
             "repo": "SMCRadeonSensors"
-        },
-        download_info={
-            "id": int("".join(random.choices('0123456789', k=9))),
-            "url": "https://nightly.link/ChefKissInc/SMCRadeonSensors/workflows/main/master/Artifacts.zip"
         }
     ),
     KextInfo(
