@@ -1604,15 +1604,14 @@ class ACPIScope:
 
             return None
 
-        is_exact_prefix = len(
-            prefix_scopes) == 1 and prefix_scopes[0].path == context
-        if is_exact_prefix:
+        if prefix_scopes and prefix_scopes[0].path == context:
             prefix_node = prefix_scopes[0]
             outer_name = raw[prefix_node.start + 1 +
                              prefix_node.width:prefix_node.body]
             outer_widths = [prefix_node.width] + \
                 [width for width in range(1, 5) if width != prefix_node.width]
-            prefix_bytes = raw[prefix_node.body:prefix_node.end]
+            prefix_bytes = b"".join(raw[node.body:node.end]
+                                    for node in prefix_scopes)
         elif prefix_scopes:
             outer_name = self._encode_name_path(context)
             outer_widths = range(1, 5)
@@ -2073,10 +2072,12 @@ class ACPIScope:
                         windows.append(
                             (first.start, suffix_run[count - 1].end, [], suffix_run[:count]))
 
+                best_rank = None
                 for window_start, window_end, prefix_scopes, suffix_scopes in windows:
                     if not is_range_free(window_start, window_end):
                         continue
 
+                    candidate = None
                     if not prefix_scopes and not suffix_scopes and len(group) > 1:
                         parent_paths = [scope.path[:-1] for scope in group]
                         deep_context = self._get_common_prefix(parent_paths)
@@ -2088,24 +2089,32 @@ class ACPIScope:
                                                        not any(deep_context[:depth] in aliases for depth in range(1, len(deep_context) + 1)))
 
                         if can_use_conditional_context:
-                            chosen_edit = self._pack_hoisted_scopes(
+                            candidate = self._pack_hoisted_scopes(
                                 raw, window_start, window_end, [], group, [
                                 ], deep_context, declarations, conditional=True
                             )
-                            if chosen_edit is not None:
-                                break
 
-                    context_paths = [node.path for node in prefix_scopes +
-                                     suffix_scopes] + [scope.path[:-1] for scope in group]
-                    static_context = self._find_static_ancestor(
-                        context_paths, window_start, declarations, static_paths, aliases)
+                    if candidate is None:
+                        context_paths = [node.path for node in prefix_scopes +
+                                         suffix_scopes] + [scope.path[:-1] for scope in group]
+                        static_context = self._find_static_ancestor(
+                            context_paths, window_start, declarations, static_paths, aliases)
 
-                    if static_context:
-                        chosen_edit = self._pack_hoisted_scopes(
-                            raw, window_start, window_end, prefix_scopes, group, suffix_scopes, static_context, declarations
-                        )
-                        if chosen_edit is not None:
-                            break
+                        if static_context:
+                            candidate = self._pack_hoisted_scopes(
+                                raw, window_start, window_end, prefix_scopes, group, suffix_scopes, static_context, declarations
+                            )
+
+                    if candidate is None:
+                        continue
+
+                    cand_start, cand_end, cand_repl, cand_kind = candidate[:4]
+                    changed_bytes = sum(
+                        orig != repl for orig, repl in zip(raw[cand_start:cand_end], cand_repl))
+                    rank = (0 if cand_kind == "guard" else 1, changed_bytes, cand_end - cand_start)
+                    if best_rank is None or rank < best_rank:
+                        best_rank = rank
+                        chosen_edit = candidate
 
             if chosen_edit is None and len(group) == 1 and is_range_free(first.start, first.end):
                 chosen_edit = self._compact_isolated_scope(raw, first, nodes)
