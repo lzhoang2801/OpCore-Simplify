@@ -546,6 +546,8 @@ class KextMaestro:
             bundle_libraries["org.ChefKiss.NootedRed"] = "0.8.10"
         elif bundle_info.get("CFBundleExecutable", "None") == "SimpleHDA":
             bundle_libraries["as.vit9696.AppleALC"] = "1.9.9"
+        elif bundle_info.get("CFBundleIdentifier") == "com.apple.iokit.IOSkywalkFamily":
+            bundle_libraries["org.oclp.LegacyWiFiCompat"] = "1.0.0"
 
         return {
             "BundlePath": kext_path.replace("\\", "/").lstrip("/"),

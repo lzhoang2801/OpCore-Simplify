@@ -212,7 +212,7 @@ kexts = [
         requires_kexts=["IO80211FamilyLegacy"],
         download_info={
             "id": 590725096,
-            "url": "https://raw.githubusercontent.com/dortania/OpenCore-Legacy-Patcher/main/payloads/Kexts/Wifi/AirPortBrcmNIC-Tahoe-v1.0.0.zip"
+            "url": "https://raw.githubusercontent.com/dortania/OpenCore-Legacy-Patcher/main/payloads/Kexts/Wifi/AirPortBrcmNIC-Tahoe-v1.0.1.zip"
         }
     ),
     KextInfo(
@@ -288,7 +288,7 @@ kexts = [
         allow_force_load=False,
         download_info={
             "id": 817294638,
-            "url": "https://github.com/dortania/OpenCore-Legacy-Patcher/raw/main/payloads/Kexts/Wifi/IO80211FamilyLegacy-v1.0.0.zip"
+            "url": "https://raw.githubusercontent.com/dortania/OpenCore-Legacy-Patcher/main/payloads/Kexts/Wifi/IO80211FamilyLegacy-v1.0.1.zip"
         }
     ),
     KextInfo(
@@ -296,12 +296,12 @@ kexts = [
         description="Enable legacy Apple Wireless adapters",
         category="Wi-Fi",
         min_darwin_version="23.0.0",
-        requires_kexts=["AMFIPass", "IO80211FamilyLegacy"],
+        requires_kexts=["AMFIPass", "IO80211FamilyLegacy", "LegacyWiFiCompat"],
         conflict_group_id="Skywalk",
         allow_force_load=False,
         download_info={
             "id": 926584761,
-            "url": "https://github.com/dortania/OpenCore-Legacy-Patcher/raw/main/payloads/Kexts/Wifi/IOSkywalkFamily-v1.2.0.zip"
+            "url": "https://raw.githubusercontent.com/dortania/OpenCore-Legacy-Patcher/main/payloads/Kexts/Wifi/IOSkywalkFamily-v1.2.1.zip"
         }
     ),
     KextInfo(
@@ -312,6 +312,18 @@ kexts = [
         github_repo={
             "owner": "DexterSLamb",
             "repo": "itlwm"
+        }
+    ),
+    KextInfo(
+        name="LegacyWiFiCompat",
+        description="Provides compatibility for OCLP legacy Wi-Fi drivers",
+        category="Wi-Fi",
+        min_darwin_version="23.0.0",
+        requires_kexts=["Lilu"],
+        allow_force_load=False,
+        download_info={
+            "id": 549801976,
+            "url": "https://raw.githubusercontent.com/dortania/OpenCore-Legacy-Patcher/main/payloads/Kexts/Wifi/LegacyWiFiCompat-v1.0.0.zip"
         }
     ),
     KextInfo(
