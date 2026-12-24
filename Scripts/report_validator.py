@@ -11,11 +11,11 @@ class ReportValidator:
         
         self.PATTERNS = {
             "not_empty": r".+",
-            "platform": r"^(Desktop|Laptop)$",
+            "platform": r"^(Desktop|Laptop|Unknown)$",
             "firmware_type": r"^(UEFI|BIOS)$",
             "bus_type": r"^(PCI|USB|ACPI|ROOT)$",
             "cpu_manufacturer": r"^(Intel|AMD)$",
-            "gpu_manufacturer": r"^(Intel|AMD|NVIDIA)$",
+            "gpu_manufacturer": r"^(Intel|AMD|NVIDIA|Unknown)$",
             "gpu_device_type": r"^(Integrated GPU|Discrete GPU|Unknown)$",
             "hex_id": r"^(?:0x)?[0-9a-fA-F]+$",
             "device_id": r"^[0-9A-F]{4}(?:-[0-9A-F]{4})?$",
@@ -23,7 +23,7 @@ class ReportValidator:
             "pci_path": r"^PciRoot\(0x[0-9a-fA-F]+\)(?:/Pci\(0x[0-9a-fA-F]+,0x[0-9a-fA-F]+\))+$",
             "acpi_path": r"^[\\]?_SB(\.[A-Z0-9_]+)+$",
             "core_count": r"^\d+$",
-            "connector_type": r"^(VGA|DVI|HDMI|LVDS|DP|eDP|Internal|Uninitialized)$",
+            "connector_type": r"^(VGA|DVI|HDMI|LVDS|DP|eDP|Internal|Virtual|Uninitialized)$",
             "enabled_disabled": r"^(Enabled|Disabled)$"
         }
         
@@ -47,7 +47,7 @@ class ReportValidator:
                         "Release Date": {"type": str, "required": False},
                         "System Type": {"type": str, "required": False},
                         "Firmware Type": {"type": str, "pattern": self.PATTERNS["firmware_type"]},
-                        "Secure Boot": {"type": str, "pattern": self.PATTERNS["enabled_disabled"]}
+                        "Secure Boot": {"type": str, "pattern": r"^(Enabled|Disabled|Unknown)$"}
                     }
                 },
                 "CPU": {
@@ -72,6 +72,7 @@ class ReportValidator:
                             "Codename": {"type": str},
                             "Device ID": {"type": str, "pattern": self.PATTERNS["device_id"]},
                             "Device Type": {"type": str, "pattern": self.PATTERNS["gpu_device_type"]},
+                            "Bus Type": {"type": str, "required": False, "pattern": self.PATTERNS["bus_type"]},
                             "Subsystem ID": {"type": str, "required": False, "pattern": self.PATTERNS["hex_id"]},
                             "PCI Path": {"type": str, "required": False, "pattern": self.PATTERNS["pci_path"]},
                             "ACPI Path": {"type": str, "required": False, "pattern": self.PATTERNS["acpi_path"]},

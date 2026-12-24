@@ -161,3 +161,7 @@ Distributed under the BSD 3-Clause License. See `LICENSE` for more information.
 ## 🌟 **Star History**
 
 [![Star History Chart](https://star-history.dera.page/svg?repos=lzhoang2801/OpCore-Simplify&type=Date)](https://star-history.dera.page/#lzhoang2801/OpCore-Simplify&Date)
+
+### Offline hardware and ACPI collection
+
+An experimental x86-64 UEFI collector image can be built using Docker Desktop and the MSHELL Alpine release asset. It records the report and firmware tables without requiring Windows or a network connection. See [collector-image/README.md](collector-image/README.md) for prerequisites, build instructions, and limitations.

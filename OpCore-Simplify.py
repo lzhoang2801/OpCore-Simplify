@@ -304,7 +304,9 @@ class OCPE:
             requirements.append("Enable UEFI mode (disable Legacy/CSM (Compatibility Support Module))")
 
         secure_boot = hardware_report.get("BIOS", {}).get("Secure Boot", "Unknown")
-        if secure_boot != "Disabled":
+        if secure_boot == "Unknown":
+            requirements.append("Check that Secure Boot is disabled")
+        elif secure_boot != "Disabled":
             requirements.append("Disable Secure Boot")
         
         if hardware_report.get("Motherboard", {}).get("Platform") == "Desktop" and hardware_report.get("Motherboard", {}).get("Chipset") in chipset_data.IntelChipsets[112:]:

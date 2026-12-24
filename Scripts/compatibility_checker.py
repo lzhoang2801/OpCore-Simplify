@@ -190,6 +190,8 @@ class CompatibilityChecker:
                     min_version = "24.0.0"
                 else:
                     max_version = min_version = None
+            else:
+                max_version = min_version = None
 
             if (max_version == min_version and max_version == None) or \
                 ("Intel" in gpu_manufacturer and device_id.startswith(("01", "04", "0A", "0C", "0D")) and
