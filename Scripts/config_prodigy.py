@@ -609,32 +609,17 @@ class ConfigProdigy:
                 boot_args.append("-lilubetaall")
 
             if kext.name == "WhateverGreen":
-                if any(tuple(map(int, "3840x2160".split("x"))) <= tuple(map(int, monitor_info.get("Resolution").split("x"))) for monitor_name, monitor_info in hardware_report.get("Monitor", {}).items()) and \
-                        self.utils.parse_darwin_version(macos_version) < self.utils.parse_darwin_version("20.0.0"):
-                    boot_args.append("-cdfon")
+                gpus = hardware_report.get("GPU", {})
+                platform = hardware_report.get("Motherboard").get("Platform")
 
-                if "Intel" in hardware_report.get("CPU").get("Manufacturer") and \
-                        "Integrated GPU" in list(hardware_report.get("GPU").items())[-1][-1].get("Device Type"):
-                    intergrated_gpu = list(
-                        hardware_report.get("GPU").items())[-1]
-                    if intergrated_gpu[-1].get("OCLP Compatibility"):
-                        boot_args.append("ipc_control_port_options=0")
+                discrete_gpu = next((gpu for gpu in gpus.values() if gpu.get("Device Type") == "Discrete GPU"), None)
+                integrated_gpu_name, integrated_gpu = next(
+                    ((name, gpu) for name, gpu in gpus.items()
+                     if gpu.get("Device Type") == "Integrated GPU" and gpu.get("Manufacturer") == "Intel"),
+                    (None, None),
+                )
 
-                    if "Ice Lake" in intergrated_gpu[-1].get("Codename"):
-                        boot_args.extend(("-noDC9", "-igfxblr"))
-
-                    if "Desktop" in hardware_report.get("Motherboard").get("Platform"):
-                        if any(monitor_info.get("Connected GPU") == intergrated_gpu[0] for monitor_name, monitor_info in hardware_report.get("Monitor", {}).items()) and intergrated_gpu[-1].get("Device ID")[5:].startswith(("3E", "87", "9B")) and self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("19.4.0"):
-                            boot_args.append("igfxonln=1")
-                        if any(monitor_info.get("Connector Type") in ("DVI", "HDMI") for monitor_name, monitor_info in hardware_report.get("Monitor", {}).items() if monitor_info.get("Connected GPU") == intergrated_gpu[0]):
-                            boot_args.append("-igfxvesa")
-                    elif "Laptop" in hardware_report.get("Motherboard").get("Platform"):
-                        if intergrated_gpu[-1].get("Device ID")[5:].startswith(("59", "8C", "3E", "87", "9B")) and not intergrated_gpu[-1].get("Device ID").endswith("5917"):
-                            boot_args.append("-igfxbl{}".format("t" if self.utils.parse_darwin_version(
-                                macos_version) >= self.utils.parse_darwin_version("22.5.0") else "r"))
-
-                discrete_gpu = list(hardware_report.get("GPU").items())[0][-1]
-                if discrete_gpu.get("Device Type") == "Discrete GPU":
+                if discrete_gpu is not None:
                     if "Navi" in discrete_gpu.get("Codename"):
                         boot_args.append("agdpmod=pikera")
 
@@ -654,6 +639,38 @@ class ConfigProdigy:
                         elif discrete_gpu.get("Manufacturer") == "NVIDIA" and not "Kepler" in discrete_gpu.get("Codename"):
                             boot_args.extend(
                                 ("nvda_drv_vrl=1", "ngfxcompat=1", "ngfxgl=1"))
+
+                integrated_gpu_monitors = [
+                    monitor for monitor in hardware_report.get("Monitor", {}).values()
+                    if monitor.get("Connected GPU", "Unknown") == integrated_gpu_name
+                ]
+                if integrated_gpu and integrated_gpu_monitors:
+                    if self.utils.parse_darwin_version(macos_version) < (20, 0, 0) and any(
+                        tuple(map(int, monitor.get("Resolution").split("x"))) >= (3840, 2160)
+                        for monitor in integrated_gpu_monitors
+                    ):
+                        boot_args.append("-cdfon")
+
+                    if integrated_gpu.get("OCLP Compatibility"):
+                        boot_args.append("ipc_control_port_options=0")
+
+                    if "Ice Lake" in integrated_gpu.get("Codename"):
+                        boot_args.extend(("-noDC9", "-igfxblr"))
+
+                    device_id = integrated_gpu.get("Device ID")
+                    if platform == "Desktop":
+                        if (device_id[5:].startswith(("3E", "87", "9B"))
+                                and self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("19.4.0")):
+                            boot_args.append("igfxonln=1")
+                        if any(monitor.get("Connector Type") in ("DVI", "HDMI") for monitor in integrated_gpu_monitors):
+                            boot_args.append("-igfxvesa")
+                    elif platform == "Laptop":
+                        if discrete_gpu is not None:
+                            boot_args.append("applbkl=1")
+
+                        if device_id[5:].startswith(("59", "8C", "3E", "87", "9B")) and not device_id.endswith("5917"):
+                            boot_args.append("-igfxbl{}".format("t" if self.utils.parse_darwin_version(
+                                macos_version) >= self.utils.parse_darwin_version("22.5.0") else "r"))
             elif kext.name == "WhateverXe":
                 boot_args.extend(
                     ("-allow3d", "-disablegfxfirmware", "-igfxdvmt"))
