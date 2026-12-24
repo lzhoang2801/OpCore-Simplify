@@ -381,7 +381,7 @@ class KextMaestro:
                     selected_kexts.append("XHCI-unsupported")
 
         for biometric_device, biometric_props in hardware_report.get("Biometric", {}).items():
-            device_id = biometric_props.get("Device ID")
+            device_id = biometric_props.get("Device" if biometric_props.get("Bus Type") == "ACPI" else "Device ID")
 
             if device_id in pci_data.FingerprintSensorIDs:
                 print("\n*** Found {} is a biometric device.".format(biometric_device))

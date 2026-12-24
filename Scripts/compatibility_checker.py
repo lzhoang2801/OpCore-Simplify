@@ -270,7 +270,7 @@ class CompatibilityChecker:
 
     def check_biometric_compatibility(self):
         for biometric_device, biometric_props in self.hardware_report.get("Biometric", {}).items():
-            device_id = biometric_props.get("Device ID")
+            device_id = biometric_props.get("Device" if biometric_props.get("Bus Type") == "ACPI" else "Device ID")
 
             max_version = os_data.get_latest_darwin_version()
             min_version = os_data.get_lowest_darwin_version()
