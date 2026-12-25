@@ -12,6 +12,30 @@ On macOS or Linux, with Docker Desktop running:
 
 The MSHELL asset must have SHA-256 `d1c1518d8aeef5359c854136ffd0db0eecd382796dd21f6efedd79b0b0f8f79f`. The build includes the current working trees of this repository and Hardware-Sniffer, including uncommitted changes. Review them first. The builder downloads Alpine 3.24 packages. Package versions are recorded in `package-manifest.txt`, and included sniffer file hashes in `build-info.txt`. Alpine 3.24 is selected, but package versions and the Docker tag are not pinned, so rebuilds are not byte reproducible.
 
+## Build in GitHub Actions
+
+The optional `Build collector USB image` workflow in
+`.github/workflows/collector-image.yml` runs on relevant pull requests and can
+also be started manually from the Actions tab. It uses the same `build.sh`
+entry point as a local build.
+
+1. The workflow checks out the PR source and the pinned Hardware-Sniffer commit.
+2. It downloads the MSHELL Alpine asset and checks its SHA-256 before building.
+3. It validates the image layout and required boot files, then uploads a gzip
+   image and its SHA-256 checksum as a short-lived Actions artifact.
+
+The workflow has read-only repository permissions and does not publish a
+release. Download the artifact from the completed run and verify the checksum
+before writing it to a spare USB. The image is not a full offline macOS
+installer. Physical boot and the generated EFI still require testing on
+compatible hardware.
+
+To update a dependency, review the upstream change and update the workflow's
+`SNIFFER_SHA` or MSHELL URL and checksum. If the MSHELL kernel changes, also
+update the kernel version and module paths in `build-in-container.sh` and test
+the resulting image. The build uses Alpine packages from the network; package
+versions can change between runs.
+
 ## Use
 
 1. Write the raw image to a spare USB drive with an image-writing tool. **Writing replaces all existing data on the selected drive.**
