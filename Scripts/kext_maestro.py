@@ -1,3 +1,4 @@
+from Scripts import report_selection
 from Scripts.datasets import cpu_data
 from Scripts.datasets import gpu_data
 from Scripts.datasets import kext_data
@@ -143,6 +144,7 @@ class KextMaestro:
         return True
 
     def select_required_kexts(self, hardware_report, macos_version, needs_oclp, acpi_patches):
+        hardware_report = report_selection.select_for_kexts(hardware_report)
         self.utils.head("Select Required Kernel Extensions")
         print("")
         print("Checking for required kernel extensions...")

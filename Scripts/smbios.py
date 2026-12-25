@@ -62,7 +62,7 @@ class SMBIOS:
         })
         
         if not output or output[-1] != 0 or not output[0] or " | " not in output[0]:
-            serial = []
+            raise RuntimeError("macserial failed to generate SMBIOS identifiers. Check macserial and its runtime dependencies.")
         else:
             serial = output[0].splitlines()[0].split(" | ")
 

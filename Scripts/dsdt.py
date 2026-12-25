@@ -434,6 +434,8 @@ class DSDT:
                     os.path.join(os.path.dirname(os.path.realpath(__file__)), "iasl")
                 )
         target = next((t for t in targets if os.path.exists(t)),None)
+        if not target and sys.platform.startswith("linux"):
+            target = shutil.which("iasl-legacy" if legacy else "iasl")
         # Verify it's a valid version if on Windows
         if not legacy and target and sys.platform == "win32":
             o,e,c = self.r.run({"args":[target,"-v"]})

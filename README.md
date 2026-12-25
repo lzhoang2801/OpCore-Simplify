@@ -80,6 +80,9 @@
    - Custom ACPI patches, kexts, and SMBIOS adjustments (**not recommended**).
    - Force load kexts on unsupported macOS versions.
 
+6. **Bootable USB Setup**  
+   An experimental Alpine Linux boot image lets you collect hardware and ACPI, build OpenCore EFI, and download macOS Recovery to the same USB in one boot. An Internet connection is required.
+
 ## 🚀 **How To Use**
 
 1. **Download OpCore Simplify**:
@@ -128,7 +131,8 @@
    ![Results](https://i.imgur.com/MIPigPF.png)
 
 7. **Create USB and Install macOS**: 
-   - Use [**UnPlugged**](https://github.com/corpnewt/UnPlugged) on Windows to create a USB macOS installer, or follow [this guide](https://dortania.github.io/OpenCore-Install-Guide/installer-guide/mac-install.html) for macOS.
+   - To prepare everything on one USB, write the Alpine boot image to a spare USB drive and boot from it. Select your macOS version, build OpenCore EFI, and choose to add OpenCore to the USB. The tool will then download macOS Recovery for the selected version. **Writing the image erases the selected USB drive.** See the [boot image guide](collector-image/README.md) for instructions.
+   - You can also use [**UnPlugged**](https://github.com/corpnewt/UnPlugged) on Windows to create a USB macOS installer, or follow [this guide](https://dortania.github.io/OpenCore-Install-Guide/installer-guide/mac-install.html) for macOS.
    - For troubleshooting, refer to the [OpenCore Troubleshooting Guide](https://dortania.github.io/OpenCore-Install-Guide/troubleshooting/troubleshooting.html).
 
 > [!NOTE]
@@ -162,6 +166,3 @@ Distributed under the BSD 3-Clause License. See `LICENSE` for more information.
 
 [![Star History Chart](https://star-history.dera.page/svg?repos=lzhoang2801/OpCore-Simplify&type=Date)](https://star-history.dera.page/#lzhoang2801/OpCore-Simplify&Date)
 
-### Offline hardware and ACPI collection
-
-An experimental x86-64 UEFI collector image can be built using Docker Desktop and the MSHELL Alpine release asset. It records the report and firmware tables without requiring Windows or a network connection. See [collector-image/README.md](collector-image/README.md) for prerequisites, build instructions, and limitations.

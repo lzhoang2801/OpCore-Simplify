@@ -249,6 +249,9 @@ class ReportValidator:
                 return None
 
         if isinstance(data, str):
+            if rule.get("pattern") == self.PATTERNS["connector_type"]:
+                data = {"HDMI-A": "HDMI", "HDMI-B": "HDMI",
+                        "DVI-A": "DVI", "DVI-D": "DVI", "DVI-I": "DVI"}.get(data, data)
             pattern = rule.get("pattern")
             if pattern is not None:
                 if not re.match(pattern, data):

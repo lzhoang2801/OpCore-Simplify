@@ -1,10 +1,13 @@
 #!/bin/sh
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PYTHONUNBUFFERED=1
 mount -t devtmpfs devtmpfs /dev
 mkdir -p /proc /sys /run /mnt/boot /mnt/modloop
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t tmpfs tmpfs /run
+# Keep kernel messages in dmesg without interrupting interactive prompts.
+echo 3 > /proc/sys/kernel/printk
 mkdir -p /run/modloop
 # Display status both on the local console and on a serial console, when present.
 mkfifo /run/collector-console
@@ -14,8 +17,9 @@ case " $(cat /proc/cmdline) " in
     *' collector.serial=1 '*) exec </dev/ttyS0 ;;
     *) exec </dev/tty1 ;;
 esac
-printf '\nOpCore Offline Hardware Collector\n'
-for module in loop squashfs vfat nls_utf8 nls_cp437 nls_iso8859-1 xhci_pci xhci_hcd ehci_pci ehci_hcd usb_storage uas sd_mod ahci nvme virtio_pci virtio_blk; do
+export TERM=linux
+printf '\nOpCore Hardware Collector and EFI Builder\n'
+for module in loop squashfs vfat nls_utf8 nls_cp437 nls_iso8859-1 xhci_pci xhci_hcd ehci_pci ehci_hcd usb_storage uas sd_mod ahci nvme virtio_pci virtio_blk usbhid hid_generic hid_apple hid_logitech_dj hid_logitech_hidpp atkbd i8042 evdev i2c_hid_acpi; do
     modprobe "$module" 2>/dev/null || :
 done
 mdev -s
@@ -37,26 +41,54 @@ rm -rf /lib/modules /lib/firmware
 ln -s /run/modloop/modules /lib/modules
 ln -s /run/modloop/modules/firmware /lib/firmware
 # Ask the kernel to bind drivers matching devices that it has already enumerated.
-find /sys/devices -name modalias -type f -exec sh -c 'for f do read -r m < "$f"; [ -z "$m" ] || modprobe -b "$m" 2>/dev/null || :; done' sh {} +
+find /sys/devices -name modalias -type f -exec sh -c 'for f do read -r m 2>/dev/null < "$f" || continue; [ -z "$m" ] || modprobe -b "$m" 2>/dev/null || :; done' sh {} +
 mdev -s
+# USB and PS/2 keyboards need their input drivers before the interactive UI.
+for module in usbhid hid_generic hid_apple hid_logitech_dj hid_logitech_hidpp i8042 atkbd evdev i2c_hid_acpi; do
+    modprobe "$module" 2>/dev/null || :
+done
 sleep 3
+if [ -r /proc/bus/input/devices ]; then
+    cp /proc/bus/input/devices /run/input-devices.txt
+fi
+case " $(cat /proc/cmdline) " in
+    *' collector.serial=1 '*) ;;
+    *) stty sane < /dev/tty1 2>/dev/null || : ;;
+esac
 mkdir -p /mnt/boot/Reports
 n=1
 while [ -e "/mnt/boot/Reports/Report-$n" ]; do n=$((n+1)); done
 out="/mnt/boot/Reports/Report-$n"
 mkdir "$out" || { echo 'ERROR: cannot create report directory'; exec sh; }
+[ ! -f /run/input-devices.txt ] || cp /run/input-devices.txt "$out/input-devices.txt"
 cd /opt/hardware-sniffer || exec sh
 python3 Hardware-Sniffer-CLI.py --export --output-dir "$out" > "$out/collection.log" 2>&1
 status=$?
 sync
 if [ "$status" -eq 0 ]; then
-    echo "SUCCESS: Reports/Report-$n contains Report.json and ACPI/"
+    echo "Hardware and ACPI saved to Reports/Report-$n."
+    if /opt/collector/network.sh; then
+        echo 'Starting OpCore-Simplify. Review the suggested settings and select Build OpenCore EFI.'
+        cd /opt/opcore || exec sh
+        python3 OpCore-Simplify.py --collector-report "$out/Report.json" --collector-acpi "$out/ACPI" --collector-output "$out/Results"
+        status=$?
+        sync
+        if [ "$status" -eq 0 ] && [ -f "$out/Results/.build-complete" ] && [ -f "$out/Results/EFI/OC/config.plist" ] && [ -f "$out/Results/EFI/BOOT/BOOTx64.efi" ]; then
+            echo "EFI saved to Reports/Report-$n/Results/EFI"
+            python3 /opt/collector/multiboot.py "$out/Results" || echo "EFI or recovery setup did not complete; inspect the message above."
+        else
+            echo "EFI build was not completed (exit $status). The hardware report remains on the USB."
+        fi
+    else
+        echo 'Network setup skipped; hardware report remains on the USB.'
+    fi
 else
     echo "ERROR: collection returned $status. See Reports/Report-$n/collection.log"
     tail -n 30 "$out/collection.log"
 fi
-printf 'Press Enter to power off, or type s for a shell: '
+printf 'Press Enter to power off, r to reboot, or s for a shell: '
 read answer
 [ "$answer" = s ] && sh
 sync
+[ "$answer" = r ] && reboot -f
 poweroff -f

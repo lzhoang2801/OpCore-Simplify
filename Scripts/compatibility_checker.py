@@ -195,6 +195,7 @@ class CompatibilityChecker:
 
             if (max_version == min_version and max_version == None) or \
                 ("Intel" in gpu_manufacturer and device_id.startswith(("01", "04", "0A", "0C", "0D")) and
+                 bool(self.hardware_report.get("Monitor")) and
                  all(monitor_info.get("Connector Type") == "VGA" and monitor_info.get("Connected GPU", gpu_name) == gpu_name for monitor_name, monitor_info in self.hardware_report.get("Monitor", {}).items())):
                 gpu_props["Compatibility"] = (None, None)
             else:
