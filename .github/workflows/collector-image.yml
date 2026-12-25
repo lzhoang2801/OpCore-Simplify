@@ -1,0 +1,109 @@
+name: Build collector USB image
+
+# Build the optional Linux collector when its sources change in a PR.
+# Maintainers can also run the same build manually from the Actions tab.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/collector-image.yml'
+      - 'collector-image/**'
+      - 'OpCore-Simplify.py'
+      - 'updater.py'
+      - 'Scripts/**'
+
+# The workflow only reads repositories and uploads a temporary Actions artifact.
+# It never creates a release, pushes commits or writes to a physical USB device.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Keep external inputs explicit so maintainers can review dependency updates.
+      MSHELL_URL: https://github.com/PeterSuh-Q3/tinycore-redpill/releases/download/alpine/alpine-partition.tar.gz
+      MSHELL_SHA256: d1c1518d8aeef5359c854136ffd0db0eecd382796dd21f6efedd79b0b0f8f79f
+      SNIFFER_SHA: f460c9ce796b839999dc0fd320ec9973aeb08c9b
+    steps:
+      - name: Check out OpCore-Simplify
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The builder copies the checked-out sniffer into the initramfs. Pinning
+      # its commit avoids silently changing the image on a subsequent run.
+      - name: Check out Hardware-Sniffer
+        uses: actions/checkout@v4
+        with:
+          repository: PeterSuh-Q3/Hardware-Sniffer
+          ref: ${{ env.SNIFFER_SHA }}
+          path: _build/Hardware-Sniffer
+          persist-credentials: false
+
+      - name: Download and verify the MSHELL base asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-all-errors "$MSHELL_URL" -o "$RUNNER_TEMP/alpine-partition.tar.gz"
+          echo "$MSHELL_SHA256  $RUNNER_TEMP/alpine-partition.tar.gz" | sha256sum --check
+
+      - name: Check collector Python syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+
+          for path in Path("collector-image").rglob("*.py"):
+              ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+          PY
+
+      # build.sh runs an amd64 Alpine container. It reuses the MSHELL kernel
+      # and modloop, creates a separate initramfs and writes a single FAT32
+      # partition into a regular image file. No host disk is formatted.
+      - name: Build the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/collector-output"
+          ./collector-image/build.sh \
+            "$RUNNER_TEMP/alpine-partition.tar.gz" \
+            "$GITHUB_WORKSPACE/_build/Hardware-Sniffer" \
+            "$RUNNER_TEMP/collector-output/OpCore-EFI-Builder.img"
+
+      - name: Validate image layout and boot files
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$RUNNER_TEMP/collector-output/OpCore-EFI-Builder.img"
+          python3 collector-image/verify-image.py "$image"
+          # mtools reads the FAT partition without mounting or root access.
+          docker run --rm -v "$image:/image.img:ro" alpine:3.24 sh -ec '
+            apk add --no-cache mtools >/dev/null
+            for path in EFI/BOOT/BOOTX64.EFI vmlinuz-lts modloop-lts initramfs-collector.gz package-manifest.txt build-info.txt; do
+              mdir -i /image.img@@1048576 "::/$path" >/dev/null
+            done
+          '
+
+      - name: Compress image and write checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/collector-output"
+          # -n omits the host timestamp and filename from the gzip header.
+          gzip -n -1 OpCore-EFI-Builder.img
+          sha256sum OpCore-EFI-Builder.img.gz > SHA256SUMS.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpCore-EFI-Builder-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/collector-output/OpCore-EFI-Builder.img.gz
+            ${{ runner.temp }}/collector-output/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

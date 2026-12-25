@@ -7,6 +7,7 @@ from Scripts import gathering_files
 from Scripts import hardware_customizer
 from Scripts import kext_maestro
 from Scripts import report_validator
+from Scripts import report_selection
 from Scripts import run
 from Scripts import smbios
 from Scripts import utils
@@ -17,6 +18,8 @@ import re
 import shutil
 import traceback
 import time
+import argparse
+import json
 
 class OCPE:
     def __init__(self):
@@ -240,6 +243,11 @@ class OCPE:
 
         self.u.progress_bar(title, steps, 3)
         self.co.genarate(hardware_report, disabled_devices, smbios_model, macos_version, needs_oclp, self.k.kexts, config_data)
+        if self.collector_mode:
+            # Recovery is an auxiliary entry in OpenCore's picker.
+            config_data["Misc"]["Boot"]["HideAuxiliary"] = False
+            config_data["Misc"]["Security"]["DmgLoading"] = "Signed"
+            config_data["Misc"]["Security"]["ScanPolicy"] = 0
         self.u.write_file(config_file, config_data)
 
         self.u.progress_bar(title, steps, 4)
@@ -304,7 +312,9 @@ class OCPE:
             requirements.append("Enable UEFI mode (disable Legacy/CSM (Compatibility Support Module))")
 
         secure_boot = hardware_report.get("BIOS", {}).get("Secure Boot", "Unknown")
-        if secure_boot != "Disabled":
+        if secure_boot == "Unknown":
+            requirements.append("Check that Secure Boot is disabled")
+        elif secure_boot != "Disabled":
             requirements.append("Disable Secure Boot")
         
         if hardware_report.get("Motherboard", {}).get("Platform") == "Desktop" and hardware_report.get("Motherboard", {}).get("Chipset") in chipset_data.IntelChipsets[112:]:
@@ -339,9 +349,11 @@ class OCPE:
         print("        - Save the file when finished.")
         print("")
         self.u.request_input()
-        self.u.open_folder(self.result_dir)
+        if not getattr(self, "collector_mode", False):
+            self.u.open_folder(self.result_dir)
 
-    def main(self):
+    def main(self, collected_report=None, collected_acpi=None):
+        self.collector_mode = bool(collected_report)
         hardware_report_path = None
         native_macos_version = None
         disabled_devices = None
@@ -374,12 +386,27 @@ class OCPE:
             print("Q. Quit")
             print("")
 
-            option = self.u.request_input("Select an option: ")
+            if collected_report:
+                option = "1"
+            else:
+                option = self.u.request_input("Select an option: ")
             if option.lower() == "q":
                 self.u.exit_program()
            
             if option == "1":
-                hardware_report_path, hardware_report = self.select_hardware_report()
+                if collected_report:
+                    hardware_report_path = collected_report
+                    valid, errors, warnings, hardware_report = self.v.validate_report(collected_report)
+                    if not valid:
+                        raise ValueError("Hardware report validation failed: {}".format("; ".join(errors)))
+                    self.collector_selection = report_selection.select_for_efi(hardware_report)
+                    hardware_report = self.collector_selection
+                    self.ac.read_acpi_tables(collected_acpi)
+                    if not self.ac.ensure_dsdt():
+                        raise ValueError("Could not load the collected DSDT")
+                    collected_report = None
+                else:
+                    hardware_report_path, hardware_report = self.select_hardware_report()
                 hardware_report, native_macos_version, ocl_patched_macos_version, suggested_macos_version = self.c.check_compatibility(hardware_report)
                 macos_version = self.select_macos_version(native_macos_version, ocl_patched_macos_version, suggested_macos_version)
                 customized_hardware, disabled_devices, needs_oclp = self.h.hardware_customization(hardware_report, macos_version)
@@ -429,6 +456,15 @@ class OCPE:
                     continue
                 
                 self.build_opencore_efi(customized_hardware, disabled_devices, smbios_model, macos_version, needs_oclp)
+                if self.collector_mode:
+                    with open(os.path.join(self.result_dir, "KextReport.json"), "w", encoding="utf-8") as report:
+                        json.dump(report_selection.select_for_kexts(customized_hardware), report, indent=4, ensure_ascii=False)
+                        report.write("\n")
+                    with open(os.path.join(self.result_dir, "Selected-macOS.json"), "w", encoding="utf-8") as selection:
+                        json.dump({"darwin_version": macos_version}, selection, indent=2)
+                        selection.write("\n")
+                    with open(os.path.join(self.result_dir, ".build-complete"), "w") as marker:
+                        marker.write("OpenCore EFI build completed\n")
                 self.before_using_efi(hardware_report, customized_hardware)
 
                 self.u.head("Result")
@@ -436,16 +472,30 @@ class OCPE:
                 print("Your OpenCore EFI for {} has been built at:".format(customized_hardware.get("Motherboard").get("Name")))
                 print("\t{}".format(self.result_dir))
                 print("")
-                self.u.request_input("Press Enter to main menu...")
+                self.u.request_input("Press Enter to continue..." if self.collector_mode else "Press Enter to main menu...")
+                if self.collector_mode:
+                    return
 
 if __name__ == '__main__':
-    update_status = updater.Updater().run_update()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--collector-report")
+    parser.add_argument("--collector-acpi")
+    parser.add_argument("--collector-output")
+    args = parser.parse_args()
+    collector_mode = bool(args.collector_report or args.collector_acpi or args.collector_output)
+    if collector_mode and not all((args.collector_report, args.collector_acpi, args.collector_output)):
+        parser.error("collector-report, collector-acpi and collector-output must be provided together")
+    update_status = None if collector_mode else updater.Updater().run_update()
     if update_status == "updated":
         os.execv(sys.executable, [sys.executable] + sys.argv)
     if update_status == "recovery_required":
         raise SystemExit("Update recovery is required before continuing.")
 
     o = OCPE()
+    if collector_mode:
+        o.result_dir = os.path.abspath(args.collector_output)
+        o.main(os.path.abspath(args.collector_report), os.path.abspath(args.collector_acpi))
+        raise SystemExit(0)
     while True:
         try:
             o.main()

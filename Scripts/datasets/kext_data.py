@@ -548,12 +548,13 @@ kexts = [
         description="Creates a Null Ethernet when no supported network hardware is present",
         category="Ethernet",
         github_repo={
-            "owner": "RehabMan",
-            "repo": "os-x-null-ethernet"
+            "owner": "stevezz3",
+            "repo": "OS-X-Null-Ethernet"
         },
         download_info={
-            "id": 182736492,
-            "url": "https://bitbucket.org/RehabMan/os-x-null-ethernet/downloads/RehabMan-NullEthernet-2016-1220.zip"
+            "id": 109,
+            "url": "https://github.com/stevezz3/OS-X-Null-Ethernet/releases/download/1.0.9/NullEthernet-1.0.9-RELEASE.zip",
+            "sha256": "a67bfd1a3f94dc18a2deec1fd55baf11ff932231eccea842dbab186f6a7d4cec"
         }
     ),
     KextInfo(
