@@ -27,6 +27,22 @@ MARKER = ".opcore-recovery-managed.json"
 TOOL = Path(__file__).resolve().parent / "macrecovery" / "macrecovery.py"
 
 
+def managed_version(target):
+    """Read the version only for a recovery directory owned by this tool."""
+    marker = target / MARKER
+    if target.is_symlink() or not target.is_dir() or not marker.is_file():
+        raise ValueError("Existing recovery folder is not managed by this tool")
+    try:
+        return json.loads(marker.read_text()).get("darwin_major")
+    except (ValueError, AttributeError):
+        return None
+
+
+def has_payload(target):
+    return all((target / name).is_file() and (target / name).stat().st_size
+               for name in ("BaseSystem.dmg", "BaseSystem.chunklist"))
+
+
 def download(version, boot):
     if version not in VERSIONS:
         raise ValueError(f"No recovery board ID for Darwin {version}")
@@ -36,49 +52,38 @@ def download(version, boot):
     if not (boot / "vmlinuz-lts").is_file() or not (boot / "EFI/OC/OpenCore.efi").is_file():
         raise ValueError("Collector boot partition or installed OpenCore EFI is missing")
     target = boot / "com.apple.recovery.boot"
-    if target.exists() and not (target / MARKER).is_file():
-        raise ValueError("Existing recovery folder is not managed by this tool")
-
     print(f"Selected macOS Recovery: macOS {name} ({release})", flush=True)
+    if target.exists() or target.is_symlink():
+        current = managed_version(target)
+        if current == version and has_payload(target):
+            print("Matching Apple Recovery already exists. Skipping download and copy.", flush=True)
+            return
+        print("Removing previous managed recovery to free USB space.", flush=True)
+        shutil.rmtree(target)
+        os.sync()
     print("Downloading and writing recovery. Do not unplug the USB until completion.", flush=True)
     stage = Path(tempfile.mkdtemp(prefix=".recovery-stage-", dir=boot))
-    backup = stage / "previous"
-    installed = False
     try:
         # Let macrecovery display its native download and verification output.
         subprocess.run([sys.executable, str(TOOL), "-b", board, "-m",
                         "00000000000000000", "-os", os_type, "-n", "BaseSystem", "-o",
                         str(stage / "payload"), "download"], check=True)
         payload = stage / "payload"
-        if not all((payload / name).is_file() and (payload / name).stat().st_size
-                   for name in ("BaseSystem.dmg", "BaseSystem.chunklist")):
+        if not has_payload(payload):
             raise ValueError("Recovery download did not produce the expected files")
         (payload / MARKER).write_text(json.dumps(
             {"darwin_major": version, "board_id": board, "os_type": os_type}, indent=2) + "\n")
         with Progress("Flushing recovery files to USB") as progress:
             os.sync()
-            if target.exists():
-                target.rename(backup)
-            try:
-                payload.rename(target)
-            except OSError:
-                if backup.exists():
-                    backup.rename(target)
-                raise
-            installed = True
+            payload.rename(target)
             progress.update("Saving recovery directory changes")
             os.sync()
-            if backup.exists():
-                shutil.rmtree(backup)
             shutil.rmtree(stage)
             progress.update("Finishing USB writes")
             os.sync()
     finally:
-        # Keep the previous recovery if a failed rename prevented restoring it.
-        if stage.exists() and not backup.exists():
+        if stage.exists():
             shutil.rmtree(stage, ignore_errors=True)
-        elif stage.exists() and not installed:
-            print(f"Previous recovery preserved at {stage}", file=sys.stderr)
     print("Apple Recovery saved to com.apple.recovery.boot.", flush=True)
 
 
