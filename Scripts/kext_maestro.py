@@ -207,10 +207,13 @@ class KextMaestro:
         for network_name, network_props in hardware_report.get("Network", {}).items():
             device_id = network_props.get("Device ID")
 
-            if device_id in pci_data.BroadcomWiFiIDs and self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("23.0.0") and needs_oclp:
-                selected_kexts.append("IOSkywalkFamily")
-                if self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("25.0.0"):
-                    selected_kexts.append("AirPortBrcmNIC-Tahoe")
+            if device_id in pci_data.BroadcomWiFiIDs and self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("23.0.0"):
+                if needs_oclp:
+                    selected_kexts.append("IOSkywalkFamily")
+                    if self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("25.0.0"):
+                        selected_kexts.append("AirPortBrcmNIC-Tahoe")
+                else:
+                    selected_kexts.append("SimpleBCM")
 
             if device_id in pci_data.BroadcomWiFiIDs[:15]:
                 selected_kexts.append("AirportBrcmFixup")
