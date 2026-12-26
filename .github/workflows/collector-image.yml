@@ -25,7 +25,7 @@ jobs:
       # Keep external inputs explicit so maintainers can review dependency updates.
       MSHELL_URL: https://github.com/PeterSuh-Q3/tinycore-redpill/releases/download/alpine/alpine-partition.tar.gz
       MSHELL_SHA256: d1c1518d8aeef5359c854136ffd0db0eecd382796dd21f6efedd79b0b0f8f79f
-      SNIFFER_SHA: f460c9ce796b839999dc0fd320ec9973aeb08c9b
+      SNIFFER_SHA: 2b5bbe58ccc4c0b5f138d6eeae61e22f9fea1ac2
     steps:
       - name: Check out OpCore-Simplify
         uses: actions/checkout@v4
