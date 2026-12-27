@@ -462,6 +462,37 @@ kexts = [
         }
     ),
     KextInfo(
+        name="RealtekBluetoothFirmware",
+        description="Uploads firmware to enable Realtek Bluetooth support",
+        category="Bluetooth",
+        github_repo={
+            "owner": "Nguyen12345tt",
+            "repo": "RealtekBluetoothFirmware"
+        }
+    ),
+    KextInfo(
+        name="RealtekBTPatcher",
+        description="Enables USB idle suspend and fixes Bluetooth LE issues on Realtek controllers",
+        category="Bluetooth",
+        requires_kexts=["Lilu", "RealtekBluetoothFirmware"],
+        github_repo={
+            "owner": "Nguyen12345tt",
+            "repo": "RealtekBluetoothFirmware"
+        }
+    ),
+    KextInfo(
+        name="RealtekBluetoothInjector",
+        description="Enables Realtek Bluetooth on macOS Big Sur and earlier",
+        category="Bluetooth",
+        max_darwin_version="20.99.99",
+        requires_kexts=["RealtekBluetoothFirmware"],
+        allow_force_load=False,
+        github_repo={
+            "owner": "Nguyen12345tt",
+            "repo": "RealtekBluetoothFirmware"
+        }
+    ),
+    KextInfo(
         name="AppleIGB",
         description="Provides support for Intel's IGB Ethernet controllers",
         category="Ethernet",
