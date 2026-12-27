@@ -598,7 +598,7 @@ class ConfigProdigy:
         if needs_oclp and self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("25.0.0"):
             boot_args.append("-amfipassbeta")
 
-        if config["Booter"]["Quirks"]["ResizeAppleGpuBars"] != 0 and self.is_intel_hedt_cpu(hardware_report.get("CPU").get("Processor Name"), hardware_report.get("CPU").get("Codename")):
+        if config["Booter"]["Quirks"]["ResizeAppleGpuBars"] == -1 and self.is_intel_hedt_cpu(hardware_report.get("CPU").get("Processor Name"), hardware_report.get("CPU").get("Codename")):
             boot_args.append("npci=0x2000")
 
         for kext in kexts:
@@ -770,8 +770,11 @@ class ConfigProdigy:
             "BIOS").get("Firmware Type") == "UEFI"
         config["Booter"]["Quirks"]["RebuildAppleMemoryMap"] = not config["Booter"]["Quirks"]["EnableWriteUnprotector"] if hardware_report.get("CPU").get(
             "Codename") not in cpu_data.IntelCPUGenerations[-11:] else self.utils.parse_darwin_version(macos_version) < self.utils.parse_darwin_version("10.0.0")
-        config["Booter"]["Quirks"]["ResizeAppleGpuBars"] = 0 if any(gpu_props.get(
-            "Resizable BAR", "Disabled") == "Enabled" for gpu_name, gpu_props in hardware_report.get("GPU", {}).items()) else -1
+        config["Booter"]["Quirks"]["ResizeAppleGpuBars"] = max(
+            (8 if gpu.get("Manufacturer") == "NVIDIA" else 0
+             for gpu in hardware_report.get("GPU", {}).values() if gpu.get("Resizable BAR") == "Enabled"),
+            default=-1
+        )
         config["Booter"]["Quirks"]["SetupVirtualMap"] = hardware_report.get("BIOS").get("Firmware Type") == "UEFI" and \
             hardware_report.get("Motherboard").get("Chipset") not in set(chipset_data.AMDChipsets[17:]) and \
             hardware_report.get("Motherboard").get(
