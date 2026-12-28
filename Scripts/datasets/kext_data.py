@@ -1062,6 +1062,16 @@ kexts = [
         }
     ),
     KextInfo(
+        name="IntelMKLFixup",
+        description="Patches Intel Math Kernel Library for AMD CPUs",
+        category="Extras",
+        requires_kexts=["Lilu"],
+        github_repo={
+            "owner": "Carnations-Botanica",
+            "repo": "IntelMKLFixup"
+        }
+    ),
+    KextInfo(
         name="NativeTouchID",
         description="Enable native macOS Touch ID with third-party fingerprint sensors",
         category="Extras",
