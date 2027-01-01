@@ -11,19 +11,22 @@ class ReportValidator:
         
         self.PATTERNS = {
             "not_empty": r".+",
-            "platform": r"^(Desktop|Laptop)$",
+            "platform": r"^(Desktop|Laptop|Unknown)$",
             "firmware_type": r"^(UEFI|BIOS)$",
             "bus_type": r"^(PCI|USB|ACPI|ROOT)$",
             "cpu_manufacturer": r"^(Intel|AMD)$",
-            "gpu_manufacturer": r"^(Intel|AMD|NVIDIA)$",
+            "gpu_manufacturer": r"^(Intel|AMD|NVIDIA|Unknown)$",
             "gpu_device_type": r"^(Integrated GPU|Discrete GPU|Unknown)$",
             "hex_id": r"^(?:0x)?[0-9a-fA-F]+$",
             "device_id": r"^[0-9A-F]{4}(?:-[0-9A-F]{4})?$",
             "resolution": r"^\d+x\d+$",
             "pci_path": r"^PciRoot\(0x[0-9a-fA-F]+\)(?:/Pci\(0x[0-9a-fA-F]+,0x[0-9a-fA-F]+\))+$",
-            "acpi_path": r"^[\\]?_SB(\.[A-Z0-9_]+)+$",
+            # ACPI names may live under _TZ, _PR, _GPE or directly at the
+            # namespace root as well as under _SB. Preserve the reported path.
+            # Each NameSeg has one to four characters and cannot start with a digit.
+            "acpi_path": r"^\\?[A-Z_][A-Z0-9_]{0,3}(?:\.[A-Z_][A-Z0-9_]{0,3})*\Z",
             "core_count": r"^\d+$",
-            "connector_type": r"^(VGA|DVI|HDMI|LVDS|DP|eDP|Internal|Uninitialized)$",
+            "connector_type": r"^(VGA|DVI|HDMI|LVDS|DP|eDP|Internal|Virtual|Uninitialized)$",
             "enabled_disabled": r"^(Enabled|Disabled)$"
         }
         
@@ -47,7 +50,7 @@ class ReportValidator:
                         "Release Date": {"type": str, "required": False},
                         "System Type": {"type": str, "required": False},
                         "Firmware Type": {"type": str, "pattern": self.PATTERNS["firmware_type"]},
-                        "Secure Boot": {"type": str, "pattern": self.PATTERNS["enabled_disabled"]}
+                        "Secure Boot": {"type": str, "pattern": r"^(Enabled|Disabled|Unknown)$"}
                     }
                 },
                 "CPU": {
@@ -72,6 +75,7 @@ class ReportValidator:
                             "Codename": {"type": str},
                             "Device ID": {"type": str, "pattern": self.PATTERNS["device_id"]},
                             "Device Type": {"type": str, "pattern": self.PATTERNS["gpu_device_type"]},
+                            "Bus Type": {"type": str, "required": False, "pattern": self.PATTERNS["bus_type"]},
                             "Subsystem ID": {"type": str, "required": False, "pattern": self.PATTERNS["hex_id"]},
                             "PCI Path": {"type": str, "required": False, "pattern": self.PATTERNS["pci_path"]},
                             "ACPI Path": {"type": str, "required": False, "pattern": self.PATTERNS["acpi_path"]},
@@ -248,6 +252,9 @@ class ReportValidator:
                 return None
 
         if isinstance(data, str):
+            if rule.get("pattern") == self.PATTERNS["connector_type"]:
+                data = {"HDMI-A": "HDMI", "HDMI-B": "HDMI",
+                        "DVI-A": "DVI", "DVI-D": "DVI", "DVI-I": "DVI"}.get(data, data)
             pattern = rule.get("pattern")
             if pattern is not None:
                 if not re.match(pattern, data):

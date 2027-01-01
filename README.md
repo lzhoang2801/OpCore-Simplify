@@ -80,6 +80,9 @@
    - Custom ACPI patches, kexts, and SMBIOS adjustments (**not recommended**).
    - Force load kexts on unsupported macOS versions.
 
+6. **Bootable USB Setup**
+   Use an Alpine Linux USB to collect hardware and ACPI information, build OpenCore EFI, and download macOS Recovery in one boot. An Internet connection is required.
+
 ## 🚀 **How To Use**
 
 1. **Download OpCore Simplify**:
@@ -128,7 +131,10 @@
    ![Results](https://i.imgur.com/MIPigPF.png)
 
 7. **Create USB and Install macOS**: 
-   - Use [**UnPlugged**](https://github.com/corpnewt/UnPlugged) on Windows to create a USB macOS installer, or follow [this guide](https://dortania.github.io/OpenCore-Install-Guide/installer-guide/mac-install.html) for macOS.
+   - Download the [Alpine boot image](https://github.com/PeterSuh-Q3/OpCore-Simplify/releases/tag/collector-v1.0.0) and write it to a spare USB drive. **Writing the image erases the selected USB drive.**
+   - Boot from the USB, connect to the Internet, and select your macOS version. Build OpenCore EFI and choose to add it to the USB. The tool will then download macOS Recovery for the selected version.
+   - Reboot from the USB and select OpenCore, then choose Recovery to begin installation. See the [boot image guide](collector-image/README.md) for details.
+   - You can also use [**UnPlugged**](https://github.com/corpnewt/UnPlugged) on Windows to create a USB macOS installer, or follow [this guide](https://dortania.github.io/OpenCore-Install-Guide/installer-guide/mac-install.html) for macOS.
    - For troubleshooting, refer to the [OpenCore Troubleshooting Guide](https://dortania.github.io/OpenCore-Install-Guide/troubleshooting/troubleshooting.html).
 
 > [!NOTE]
