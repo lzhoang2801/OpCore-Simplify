@@ -415,7 +415,7 @@ class ConfigProdigy:
                     "PCI Path"), {"built-in": "01"})
 
         for device_name, device_props in hardware_report.get("Storage Controllers", {}).items():
-            if not device_props.get("ACPI Path"):
+            if not device_props.get("ACPI Path") and device_props.get("Device ID") not in pci_data.IntelVMDIDs:
                 add_device_property(device_props.get(
                     "PCI Path"), {"built-in": "01"})
 

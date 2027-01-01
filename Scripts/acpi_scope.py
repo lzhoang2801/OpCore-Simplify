@@ -174,14 +174,16 @@ class ACPIScope:
             if device is None:
                 continue
 
-            owner = next((ancestor for ancestor in self.iter_ancestors(device)
-                          if ancestor.kind in self.CONTROL_KINDS or ancestor in pending), None)
+            owner = next((
+                ancestor for ancestor in self.iter_ancestors(device)
+                if ancestor.kind in self.CONTROL_KINDS or ancestor in pending
+            ), None)
 
             if owner in pending:
                 if owner.path in providers and path[:len(owner.path)] == owner.path:
                     providers[path] = providers[owner.path]
-            elif (owner and owner.kind == "If" and owner.parent is None and
-                  owner.end not in else_starts and not owner.has_exec):
+            elif owner and owner.kind == "If" and owner.parent is None and \
+                    owner.end not in else_starts and not owner.has_exec:
                 providers[path] = (owner, path)
 
         dependencies = {}
@@ -192,7 +194,8 @@ class ACPIScope:
 
     def _unwrap_conditional_blocks(self, raw, nodes, repairs, ssdts):
         dsdt_paths = {scope.path for scope in repairs}
-        ssdt_scopes = {scope.path: scope for _, _, missing in ssdts for scope in missing}
+        ssdt_scopes = {scope.path: scope for _, _,
+                       missing in ssdts for scope in missing}
         if not dsdt_paths or not ssdt_scopes:
             return None
 
@@ -211,11 +214,13 @@ class ACPIScope:
                 continue
 
             affected.append(block)
-            affected.extend(scope for scope in repairs if scope.path in targets)
+            affected.extend(
+                scope for scope in repairs if scope.path in targets)
             header_end = block.exec_spans[0][1]
-            comment = "Fix ACPI Scope lookup error {}".format(self._scope_description(scopes))
-            edits.append((block.start, header_end,
-                          b"\xa3" * (header_end - block.start), comment))
+            comment = "Fix ACPI Scope lookup error {}".format(
+                self._scope_description(scopes))
+            edits.append((block.start, header_end, b"\xa3" *
+                         (header_end - block.start), comment))
 
         if not edits:
             return None
@@ -298,10 +303,12 @@ class ACPIScope:
             ssdts = self._parse_ssdts(raw, nodes, repairs, ssdt_raws)
 
             patches = []
-            unwrapped = self._unwrap_conditional_blocks(raw, nodes, repairs, ssdts)
+            unwrapped = self._unwrap_conditional_blocks(
+                raw, nodes, repairs, ssdts)
             if unwrapped:
                 working_raw, nodes, repairs, patches = unwrapped
-                ssdts = self._parse_ssdts(working_raw, nodes, repairs, ssdt_raws)
+                ssdts = self._parse_ssdts(
+                    working_raw, nodes, repairs, ssdt_raws)
 
             if repairs:
                 blocks = self._get_device_conditions(nodes, repairs)
@@ -310,8 +317,10 @@ class ACPIScope:
                     affected = list(blocks)
                     for block, scopes in blocks.items():
                         end = block.exec_spans[0][1]
-                        comment = "NoOp If at 0x{:X} {}".format(block.start, self._scope_description(scopes))
-                        edits.append((block.start, end, b"\xa3" * (end - block.start), comment))
+                        comment = "NoOp If at 0x{:X} {}".format(
+                            block.start, self._scope_description(scopes))
+                        edits.append((block.start, end, b"\xa3" *
+                                     (end - block.start), comment))
                         affected.extend(scopes)
 
                     working_raw, nodes, repairs, enabled = self._apply_conditions(
@@ -320,13 +329,16 @@ class ACPIScope:
 
             edits = self._separate_module_blocks(working_raw, nodes, repairs)
             if repairs:
-                edits.extend(self._disable_scopes(working_raw, nodes, repairs, ssdts))
+                edits.extend(self._disable_scopes(
+                    working_raw, nodes, repairs, ssdts))
             if edits:
                 patches.extend(self._build_patches(working_raw, edits))
 
             if patches:
-                updated_nodes = self.parse_aml(self.apply_patches(raw, patches))
-                missing = self.find_unavailable_scopes(updated_nodes, defer_missing=True)
+                updated_nodes = self.parse_aml(
+                    self.apply_patches(raw, patches))
+                missing = self.find_unavailable_scopes(
+                    updated_nodes, defer_missing=True)
                 if missing:
                     raise UnsupportedScopeError("{}: Unresolved ACPI Scope after patching".format(
                         self.format_acpi_path(missing[0].path)))
@@ -379,6 +391,194 @@ class ACPIScope:
                     break
 
                 known_paths.add(prefix)
+
+    def parse_pci_path(self, pci_path):
+        if not isinstance(pci_path, str):
+            return
+
+        root, *devices = pci_path.split("/")
+        root_uid = re.fullmatch(r"PciRoot\((0x[0-9a-fA-F]+)\)", root)
+        if not root_uid or not devices or len(devices) > 255:
+            return
+
+        addresses = [int(root_uid.group(1), 16)]
+        for device in devices:
+            match = re.fullmatch(
+                r"Pci\((0x[0-9a-fA-F]+),(0x[0-9a-fA-F]+)\)", device)
+            if not match:
+                return
+
+            device_number, function_number = [
+                int(value, 16) for value in match.groups()]
+            if device_number > 31 or function_number > 7:
+                return
+
+            addresses.append((device_number << 16) | function_number)
+
+        return tuple(addresses)
+
+    def get_pci_devices(self, tables):
+        namespace = {}
+        devices = set()
+        roots = set()
+        addresses = []
+        conditional = {}
+        uids = {}
+        names = {}
+
+        for raw in tables:
+            for node in self.parse_aml(raw, namespace):
+                for declaration in node.declarations:
+                    names.setdefault(
+                        declaration[:-1], set()).add(declaration[-1].decode("ascii"))
+
+                if not node.deferred:
+                    self._declare(namespace, node, raw)
+                    if node.kind == "Device":
+                        devices.add(node.path)
+
+                if node.kind not in ("Name", "Method") or not node.path:
+                    continue
+
+                path, key = node.path[:-1], node.path[-1]
+                if key not in (b"_HID", b"_CID", b"_ADR", b"_UID"):
+                    continue
+
+                value = raw[node.body:node.end]
+                if key in (b"_HID", b"_CID") and not node.deferred and value in (
+                    b"\x0c\x41\xd0\x0a\x03", b"\x0c\x41\xd0\x0a\x08",
+                    b"\x0dPNP0A03\0", b"\x0dPNP0A08\0", b"\x0dACPI0016\0"
+                ):
+                    roots.add(path)
+                elif key in (b"_ADR", b"_UID"):
+                    number = None
+                    if node.kind == "Name" and value[0] in self.SCALAR_OPCODE_SIZES and value[0] != 0xFF:
+                        number = value[0] if len(
+                            value) == 1 else int.from_bytes(value[1:], "little")
+
+                    if key == b"_UID":
+                        uids[path] = None if node.deferred else number
+                    else:
+                        addresses.append((path, number, node.deferred))
+                        if node.deferred and number is not None:
+                            key = (path[:-1], number)
+                            owner = node.parent
+                            if owner.kind == "Device" and owner.path == path:
+                                conditional.setdefault(key, set()).add(path)
+                            else:
+                                conditional.setdefault(key, set()).add(None)
+
+        children = {}
+        for path, address, deferred in addresses:
+            candidates = children.setdefault((path[:-1], address), set())
+            if not deferred and path in devices:
+                candidates.add(path)
+
+        for path in roots & devices:
+            children.setdefault(((), uids.get(path, 0)), set()).add(path)
+
+        parents = {parent for parent, _ in children}
+        guards = {}
+        for key, paths in conditional.items():
+            leaves = paths - parents
+            if not children[key] and None not in paths and not paths & devices and len(leaves) == 1:
+                guards[key] = (leaves.pop(), sorted(paths & parents))
+
+        dynamic = {
+            path for path, address, deferred in addresses
+            if address is None and not deferred and path in devices
+        }
+
+        return {
+            key: next(iter(paths)) if len(paths) == 1 else None
+            for key, paths in children.items()
+        }, names, guards, dynamic
+
+    def resolve_pci_paths(self, tables, targets, system_devices):
+        children, names, conditional, dynamic = self.get_pci_devices(tables)
+        roots = {
+            device for (parent, uid), device in children.items()
+            if not parent and uid is not None and device
+        }
+
+        pci_to_acpi = {}
+        acpi_to_pci = {}
+        for device_props in system_devices:
+            if device_props.get("Bus Type") != "PCI" or not device_props.get("ACPI Path"):
+                continue
+
+            pci_addresses = self.parse_pci_path(device_props.get("PCI Path"))
+            if pci_addresses:
+                bridge = tuple(part.ljust(4, "_").encode()
+                               for part in device_props["ACPI Path"].lstrip("\\").split("."))
+                pci_to_acpi.setdefault(pci_addresses, set()).add(bridge)
+                acpi_to_pci.setdefault(bridge, set()).add(pci_addresses)
+
+        bridges = {}
+        for pci_path, device_name in sorted(targets.items()):
+            pci_addresses = self.parse_pci_path(pci_path)
+            if not pci_addresses:
+                print("Invalid PCI path: {}".format(pci_path))
+                continue
+
+            uid, *addresses = pci_addresses
+            parent = children.get(((), uid))
+            for depth in range(len(addresses) - 1, 0, -1):
+                candidates = pci_to_acpi.get(pci_addresses[:depth + 1])
+                if not candidates:
+                    continue
+
+                bridge = next(iter(candidates))
+                if len(candidates) != 1 or len(acpi_to_pci[bridge]) != 1:
+                    parent = None
+                    break
+
+                root = bridge[:-depth]
+                if root not in roots or (((), uid) in children and root != parent):
+                    continue
+
+                for index, address in enumerate(addresses[:depth]):
+                    child = bridge[:len(root) + index + 1]
+                    key = (child[:-1], address)
+                    if key not in children and child in dynamic:
+                        continue
+                    if children.get(key) != child:
+                        break
+                else:
+                    parent = bridge
+                    addresses = addresses[depth:]
+                    break
+
+            if not parent:
+                print("Missing or ambiguous PCI mapping for {}".format(pci_path))
+                continue
+
+            for index, address in enumerate(addresses):
+                key = (parent, address)
+                if key in conditional:
+                    if index != len(addresses) - 2:
+                        print("Unresolved conditional PCI path: {}".format(pci_path))
+                        break
+                elif key in children:
+                    parent = children[parent, address]
+                    if not parent:
+                        print(
+                            "Conditional or ambiguous ACPI device for {}".format(pci_path))
+                        break
+                    continue
+
+                if (parent, None) in children:
+                    print("Dynamic ACPI address under {} for {}".format(
+                        self.format_acpi_path(parent), pci_path))
+                    break
+
+                branch = bridges.setdefault(parent, {})
+                for adr in addresses[index:-1]:
+                    _, branch = branch.setdefault(adr, ("BRG0", {}))
+                branch.setdefault(addresses[-1], (device_name, {}))
+                break
+
+        return bridges, names, conditional
 
     def _parse_ssdts(self, raw, nodes, repairs, ssdt_raws):
         if not repairs or not ssdt_raws:
@@ -607,7 +807,8 @@ class ACPIScope:
         return tuple(fields)
 
     def parse_aml(self, raw, namespace=None):
-        if (len(raw) < 36 or raw[:4] not in {b"DSDT", b"SSDT"} or int.from_bytes(raw[4:8], "little") != len(raw) or sum(raw) % 256):
+        if len(raw) < 36 or raw[:4] not in {b"DSDT", b"SSDT"} or \
+                int.from_bytes(raw[4:8], "little") != len(raw) or sum(raw) % 256:
             raise UnsupportedScopeError(
                 "Invalid or corrupted AML table (bad header, length, or checksum)")
 
@@ -762,7 +963,8 @@ class ACPIScope:
                         raise UnsupportedScopeError(
                             "Unexpected end of AML table in External declaration")
 
-                    arity = raw[next_offset + 1] if raw[next_offset] == 0x08 else 0
+                    arity = raw[next_offset +
+                                1] if raw[next_offset] == 0x08 else 0
                     if arity > 7:
                         raise UnsupportedScopeError(
                             "Invalid method argument count in External declaration")
@@ -1017,7 +1219,8 @@ class ACPIScope:
     def _encode_pkg_length(self, total_length, width=None):
         limits = (1 << 6, 1 << 12, 1 << 20, 1 << 28)
         if width is None:
-            width = next((i for i, limit in enumerate(limits, 1) if total_length < limit), 4)
+            width = next((i for i, limit in enumerate(
+                limits, 1) if total_length < limit), 4)
 
         if not width <= total_length < limits[width - 1]:
             raise UnsupportedScopeError(
@@ -1098,13 +1301,16 @@ class ACPIScope:
             if scope.start > block.exec_spans[0][1]:
                 predicate = raw[block.body:scope.start - 1]
             elif scope.path in devices:
-                predicate = b"\x5b\x12" + self._encode_name_path(scope.path) + b"\x00"
+                predicate = b"\x5b\x12" + \
+                    self._encode_name_path(scope.path) + b"\x00"
             else:
                 continue
 
-            length = self._encode_pkg_length(block.end - block.start - 2, block.width)
+            length = self._encode_pkg_length(
+                block.end - block.start - 2, block.width)
             header = b"\xa3\xa0" + length + predicate
-            comment = "Rebase guarded ACPI Scope for {}".format(self.format_acpi_path(scope.path))
+            comment = "Rebase guarded ACPI Scope for {}".format(
+                self.format_acpi_path(scope.path))
             edits.append((block.start, scope.start, header, comment))
 
         return edits
@@ -1133,8 +1339,8 @@ class ACPIScope:
                 continue
 
             # ACPICA 20160930 skips bare Stores exposed by removing their If.
-            controls = [node for node in self.iter_ancestors(device)
-                        if node.kind in self.CONTROL_KINDS]
+            controls = [node for node in self.iter_ancestors(
+                device) if node.kind in self.CONTROL_KINDS]
             if any(node.kind != "If" or node.has_exec or node.end in else_starts for node in controls):
                 continue
 
@@ -1146,7 +1352,8 @@ class ACPIScope:
     def _disable_scopes(self, raw, nodes, disabled, ssdts):
         self._check_disabled_scopes(raw, nodes, disabled, ssdts)
         edits = []
-        block_ends = {node.end for node in nodes if node.kind in self.MODULE_CONTROL_KINDS}
+        block_ends = {
+            node.end for node in nodes if node.kind in self.MODULE_CONTROL_KINDS}
         block_ends.update(scope.end for scope in disabled)
 
         index = 0
@@ -1162,12 +1369,14 @@ class ACPIScope:
                 # ACPICA 20160930 resolves unrooted multi-segment names before CondRefOf.
                 name = b"\\" + self._encode_name_path(following.path)
                 separator = b"\xa3" if scope.start in block_ends else b""
-                length = self._encode_pkg_length(following.end - scope.start - len(separator) - 1)
+                length = self._encode_pkg_length(
+                    following.end - scope.start - len(separator) - 1)
                 header = separator + b"\xa0" + length + b"\x5b\x12" + name + b"\x00"
                 if len(header) + scope.width + 2 <= scope.body - scope.start:
                     guard = header
                     index += 1
-                    comment += " and guard {}".format(self.format_acpi_path(following.path))
+                    comment += " and guard {}".format(
+                        self.format_acpi_path(following.path))
 
             if not guard and (scope.width == 1 or scope.body == scope.end):
                 end = scope.end
@@ -1176,8 +1385,10 @@ class ACPIScope:
                 # Fit the guard and If (Zero) in the first header without moving either body.
                 end = scope.body
                 prefix = guard or b"\xa3"
-                length = self._encode_pkg_length(scope.end - scope.start - len(prefix) - 1, scope.width)
-                replacement = (prefix + b"\xa0" + length + b"\x00").ljust(end - scope.start, b"\xa3")
+                length = self._encode_pkg_length(
+                    scope.end - scope.start - len(prefix) - 1, scope.width)
+                replacement = (prefix + b"\xa0" + length +
+                               b"\x00").ljust(end - scope.start, b"\xa3")
 
             edits.append((scope.start, end, replacement, comment))
 
@@ -1204,8 +1415,10 @@ class ACPIScope:
                 if node.kind == "Alias" or (node.kind == "Name" and data[node.body] not in self.LITERAL_OPCODES):
                     start = node.start + 1 if node.kind == "Alias" else node.body
                     if data[start] in b"\\^./" or self.NAME_SEGMENT_RE.match(data, start):
-                        name, _ = self._parse_name_string(data, start, node.end)
-                        paths.extend(self._get_lookup_paths(node.context, name))
+                        name, _ = self._parse_name_string(
+                            data, start, node.end)
+                        paths.extend(self._get_lookup_paths(
+                            node.context, name))
 
                 for path in paths:
                     if any(path[:i] in removed for i in range(1, len(path) + 1)):
@@ -1233,7 +1446,9 @@ class ACPIScope:
         if len(scopes) == 1:
             return "for {}".format(self.format_acpi_path(scopes[0].path))
 
-        base_path = self._get_common_prefix([scope.path[:-1] for scope in scopes])
+        base_path = self._get_common_prefix(
+            [scope.path[:-1] for scope in scopes])
+
         return "under {} ({})".format(
             self.format_acpi_path(base_path),
             self._format_scope_list(scopes, base_path)
@@ -1243,6 +1458,7 @@ class ACPIScope:
         patches = []
         current = raw
         previous_end = 36
+
         for start, end, replacement, comment in sorted(edits):
             if not previous_end <= start < end <= len(raw) or len(replacement) != end - start:
                 raise UnsupportedScopeError("Invalid ACPI patch range")
@@ -1251,7 +1467,8 @@ class ACPIScope:
             left, right = start, end
             while current.find(current[left:right]) != current.rfind(current[left:right]):
                 if left == 36 and right == len(raw):
-                    raise UnsupportedScopeError("Cannot uniquely match ACPI patch")
+                    raise UnsupportedScopeError(
+                        "Cannot uniquely match ACPI patch")
                 left = max(36, left - 1)
                 right = min(len(raw), right + 1)
 
@@ -1264,6 +1481,7 @@ class ACPIScope:
             current = current[:start] + replacement + current[end:]
 
         if self.apply_patches(raw, patches)[36:] != current[36:]:
-            raise UnsupportedScopeError("Generated patches did not match the expected DSDT result")
+            raise UnsupportedScopeError(
+                "Generated patches did not match the expected DSDT result")
 
         return patches

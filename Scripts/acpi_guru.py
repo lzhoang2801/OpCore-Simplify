@@ -98,7 +98,7 @@ class ACPIGuru:
                 hex_num = hex(starting_number).replace("0x","").upper()
                 name = base_name[:-1*len(hex_num)]+hex_num
             # Check if the name exists
-            if not len(self.acpi.get_device_paths(parent_path.rstrip(".")+"."+name)) and not name in used_names:
+            if name not in used_names and (parent_path is None or not self.acpi.get_device_paths(parent_path.rstrip(".")+"."+name)):
                 return (name,starting_number)
             # Increment the starting number
             starting_number += 1
@@ -1786,6 +1786,126 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "[[ALSName]]", 0x00000000)
             if start <= method[1] <= end:
                 return True
         return False
+
+    def add_missing_pci_bridges(self, device_properties):
+        targets = {}
+
+        def add_target(device_type, device_name, device_props):
+            pci_path = device_props.get("PCI Path")
+            if device_props.get("ACPI Path") or pci_path not in device_properties:
+                return
+
+            acpi_name = "DEV0"
+            if device_type.endswith("GPU"):
+                acpi_name = "GFX0"
+            elif device_type == "Network":
+                acpi_name = "WLAN" if device_props.get("Device ID") in pci_data.WirelessCardIDs else "ETH0"
+            elif device_type == "Storage Controllers" and ("NVMe" in device_name or "NVM Express" in device_name):
+                acpi_name = "NVME"
+
+            targets[pci_path] = acpi_name
+
+        for device_type in ("GPU", "Network", "Storage Controllers", "System Devices", "Sound"):
+            for device_name, device_props in self.hardware_report.get(device_type, {}).items():
+                add_target(device_type, device_name, device_props)
+
+        for device_name, device_props in self.disabled_devices.items():
+            add_target(device_name.split(":")[0], device_name, device_props)
+
+        if not targets:
+            return
+
+        tables = [self.dsdt["raw"]]
+        tables.extend(table["raw"] for table in self.acpi.acpi_tables.values() if table["signature"] == b"SSDT")
+        try:
+            bridges, names, conditional = self.acpi_scope.resolve_pci_paths(
+                tables, targets, self.hardware_report.get("System Devices", {}).values())
+        except (acpi_scope.UnsupportedScopeError, RecursionError) as error:
+            print("Could not resolve PCI bridges: {}".format(error))
+            return
+
+        if not bridges:
+            return
+
+        ssdt_name = "SSDT-Bridge"
+        external_devices = []
+
+        def add_devices(parent, devices):
+            devices_content = ""
+            used_names = names.get(parent, set())
+            for address, (base_name, children) in devices.items():
+                device_name = self.get_unique_device(None, base_name, -1, used_names)[0]
+                used_names.add(device_name)
+                existing_device, conflicts = conditional.get((parent, address), (None, ()))
+
+                device_content = """
+        Device ([[DeviceName]])
+        {
+            Name (_ADR, [[Address]])""".replace("[[DeviceName]]", device_name).replace("[[Address]]", "0x{:08X}".format(address))
+                if parent in bridges and not existing_device:
+                    device_content += """
+            Method (_STA, 0, NotSerialized)
+            {
+                If (_OSI ("Darwin"))
+                {
+                    Return (0x0F)
+                }
+                Return (Zero)
+            }"""
+                if children:
+                    device_content += add_devices(parent + (device_name.encode(),), children)
+                device_content += """
+        }"""
+
+                if existing_device:
+                    condition = '_OSI ("Darwin")'
+                    for conflict in conflicts:
+                        conflict_path = self.acpi_scope.format_acpi_path(conflict)
+                        external_devices.append(conflict_path)
+                        condition += " && !CondRefOf ({})".format(conflict_path)
+
+                    device_path = self.acpi_scope.format_acpi_path(existing_device)
+                    external_devices.append(device_path)
+                    device_content = """
+        If ([[Condition]])
+        {
+            If (CondRefOf ([[DevicePath]]))
+            {
+                Scope ([[DevicePath]])
+                {
+                    [[ExistingDevices]]
+                }
+            }
+            Else
+            {
+                [[MissingDevices]]
+            }
+        }""".replace("[[Condition]]", condition).replace("[[DevicePath]]", device_path) \
+            .replace("[[ExistingDevices]]", add_devices(existing_device, children)) \
+            .replace("[[MissingDevices]]", device_content)
+                devices_content += device_content
+
+            return devices_content
+
+        scope_content = ""
+        for parent, devices in bridges.items():
+            device_path = self.acpi_scope.format_acpi_path(parent)
+            external_devices.append(device_path)
+            scope_content += """
+    Scope ([[DevicePath]])
+    {
+        [[Devices]]
+    }""".replace("[[DevicePath]]", device_path).replace("[[Devices]]", add_devices(parent, devices))
+
+        ssdt_content = """
+DefinitionBlock ("", "SSDT", 2, "ZPSS", "Bridge", 0x00000000)
+{"""
+        for device_path in external_devices:
+            ssdt_content += """
+    External ([[DevicePath]], DeviceObj)""".replace("[[DevicePath]]", device_path)
+        ssdt_content += scope_content + "\n}"
+
+        return self.add_ssdt(ssdt_name, ssdt_content)
 
     def disable_unsupported_device(self):
         results = {

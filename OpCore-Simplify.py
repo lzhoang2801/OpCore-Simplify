@@ -208,7 +208,8 @@ class OCPE:
         config_data["ACPI"]["Add"] = []
         config_data["ACPI"]["Delete"] = []
         config_data["ACPI"]["Patch"] = []
-        if self.ac.ensure_dsdt():
+        has_dsdt = self.ac.ensure_dsdt()
+        if has_dsdt:
             self.ac.hardware_report = hardware_report
             self.ac.disabled_devices = disabled_devices
             self.ac.acpi_directory = os.path.join(self.result_dir, "EFI", "OC", "ACPI")
@@ -240,6 +241,10 @@ class OCPE:
 
         self.u.progress_bar(title, steps, 3)
         self.co.genarate(hardware_report, disabled_devices, smbios_model, macos_version, needs_oclp, self.k.kexts, config_data)
+        if has_dsdt:
+            acpi_load = self.ac.add_missing_pci_bridges(config_data["DeviceProperties"]["Add"])
+            if isinstance(acpi_load, dict):
+                config_data["ACPI"]["Add"].extend(acpi_load.get("Add", []))
         self.u.write_file(config_file, config_data)
 
         self.u.progress_bar(title, steps, 4)
