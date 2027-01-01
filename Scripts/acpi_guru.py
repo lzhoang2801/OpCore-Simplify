@@ -2886,7 +2886,7 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "SURFACE", 0x00001000)
         except (ValueError, IndexError) as e:
             return fields, start_idx + 1
 
-    def battery_status_patch(self):
+    def needs_ec_enabler(self):
         if not self.dsdt:
             return False
 
@@ -3180,7 +3180,6 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "WMIS", 0x00000000)
         selected_patches.append("USBX")
         
         if "Laptop" in hardware_report.get("Motherboard").get("Platform"):
-            selected_patches.append("BATP")
             selected_patches.append("XOSI")
 
         for device_name, device_info in hardware_report.get("System Devices", {}).items():

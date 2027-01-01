@@ -218,11 +218,6 @@ class OCPE:
 
             for patch in self.ac.patches:
                 if patch.checked:
-                    if patch.name == "BATP":
-                        patch.checked = getattr(self.ac, patch.function_name)()
-                        self.k.kexts[kext_maestro.kext_data.kext_index_by_name.get("ECEnabler")].checked = patch.checked
-                        continue
-
                     acpi_load = getattr(self.ac, patch.function_name)()
 
                     if not isinstance(acpi_load, dict):
@@ -392,7 +387,8 @@ class OCPE:
                 if not self.ac.ensure_dsdt():
                     self.ac.select_acpi_tables()
                 self.ac.select_acpi_patches(customized_hardware, disabled_devices)
-                needs_oclp = self.k.select_required_kexts(customized_hardware, macos_version, needs_oclp, self.ac.patches)
+                needs_ec_enabler = self.ac.needs_ec_enabler()
+                needs_oclp = self.k.select_required_kexts(customized_hardware, macos_version, needs_oclp, needs_ec_enabler)
                 self.s.smbios_specific_options(customized_hardware, smbios_model, macos_version, self.ac.patches, self.k)
 
             if not hardware_report_path:
@@ -407,7 +403,7 @@ class OCPE:
                 macos_version = self.select_macos_version(native_macos_version, ocl_patched_macos_version, suggested_macos_version)
                 customized_hardware, disabled_devices, needs_oclp = self.h.hardware_customization(hardware_report, macos_version)
                 smbios_model = self.s.select_smbios_model(customized_hardware, macos_version)
-                needs_oclp = self.k.select_required_kexts(customized_hardware, macos_version, needs_oclp, self.ac.patches)
+                needs_oclp = self.k.select_required_kexts(customized_hardware, macos_version, needs_oclp, needs_ec_enabler)
                 self.s.smbios_specific_options(customized_hardware, smbios_model, macos_version, self.ac.patches, self.k)
             elif option == "3":
                 self.ac.customize_patch_selection()
@@ -421,7 +417,7 @@ class OCPE:
                     macos_version = self.select_macos_version(native_macos_version, ocl_patched_macos_version, suggested_macos_version)
                     customized_hardware, disabled_devices, needs_oclp = self.h.hardware_customization(hardware_report, macos_version)
                     smbios_model = self.s.select_smbios_model(customized_hardware, macos_version)
-                    needs_oclp = self.k.select_required_kexts(customized_hardware, macos_version, needs_oclp, self.ac.patches)
+                    needs_oclp = self.k.select_required_kexts(customized_hardware, macos_version, needs_oclp, needs_ec_enabler)
                     self.s.smbios_specific_options(customized_hardware, smbios_model, macos_version, self.ac.patches, self.k)
                     continue
 

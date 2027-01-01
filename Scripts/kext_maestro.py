@@ -142,7 +142,7 @@ class KextMaestro:
 
         return True
 
-    def select_required_kexts(self, hardware_report, macos_version, needs_oclp, acpi_patches):
+    def select_required_kexts(self, hardware_report, macos_version, needs_oclp, needs_ec_enabler):
         self.utils.head("Select Required Kernel Extensions")
         print("")
         print("Checking for required kernel extensions...")
@@ -157,6 +157,9 @@ class KextMaestro:
 
         if "AMD" in hardware_report.get("CPU").get("Manufacturer"):
             selected_kexts.append("IntelMKLFixup")
+
+        if "Laptop" in hardware_report.get("Motherboard").get("Platform") and needs_ec_enabler:
+            selected_kexts.append("ECEnabler")
 
         if "Laptop" in hardware_report.get("Motherboard").get("Platform") and not "SURFACE" in hardware_report.get("Motherboard").get("Name"):
             selected_kexts.append("SMCBatteryManager")
@@ -346,9 +349,6 @@ class KextMaestro:
         for device_name, device_info in hardware_report.get("System Devices", {}).items():
             if device_info.get("Bus Type") == "ACPI" and device_info.get("Device") in pci_data.YogaHIDs:
                 selected_kexts.append("YogaSMC")
-
-        if any(patch.checked for patch in acpi_patches if patch.name == "BATP"):
-            selected_kexts.append("ECEnabler")
 
         for controller_name, controller_props in hardware_report.get("SD Controller", {}).items():
             if controller_props.get("Device ID") in pci_data.RealtekCardReaderIDs:
