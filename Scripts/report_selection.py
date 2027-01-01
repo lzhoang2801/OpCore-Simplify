@@ -63,13 +63,15 @@ def select_for_kexts(report):
             name: device for name, device in selected["USB Controllers"].items()
             if device.get("Device ID") in ids
         }
-    for section, ids in (
-        ("SD Controller", pci_data.RealtekCardReaderIDs),
-        ("Biometric", pci_data.FingerprintSensorIDs),
-    ):
-        if section in selected:
-            selected[section] = {
-                name: device for name, device in selected[section].items()
-                if device.get("Device ID") in ids
-            }
+    if "SD Controller" in selected:
+        selected["SD Controller"] = {
+            name: device for name, device in selected["SD Controller"].items()
+            if device.get("Device ID") in pci_data.RealtekCardReaderIDs
+        }
+    if "Biometric" in selected:
+        selected["Biometric"] = {
+            name: device for name, device in selected["Biometric"].items()
+            if device.get("Device" if device.get("Bus Type") == "ACPI" else "Device ID")
+            in pci_data.FingerprintSensorIDs
+        }
     return selected
