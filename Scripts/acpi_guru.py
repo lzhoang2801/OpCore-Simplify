@@ -3227,10 +3227,10 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "WMIS", 0x00000000)
             selected_patches.append("ALIB")
 
         if  "Laptop" in hardware_report.get("Motherboard").get("Platform") and \
-            "Integrated GPU" in list(hardware_report.get("GPU").items())[-1][-1].get("Device Type") and \
             not "SURFACE" in hardware_report.get("Motherboard").get("Name"):
             selected_patches.append("ALS")
-            selected_patches.append("PNLF")
+            if "Integrated GPU" in list(hardware_report.get("GPU").items())[-1][-1].get("Device Type"):
+                selected_patches.append("PNLF")
 
         if self.is_intel_hedt_cpu(hardware_report.get("CPU").get("Processor Name"), hardware_report.get("CPU").get("Codename")):
             selected_patches.append("APIC")
