@@ -48,7 +48,7 @@ class DSDT:
         self.acpi_tables = {}
         # Setup regex matches
         self.hex_match  = re.compile(r"^\s*[0-9A-F]{4,}:(\s[0-9A-F]{2})+(\s+\/\/.*)?$")
-        self.type_match = re.compile(r".*(?P<type>Processor|Scope|Device|Method|Name) \((?P<name>[^,\)]+).*")
+        self.type_match = re.compile(r".*(?P<type>Processor|Scope|Device|Method|Name|Mutex) \((?P<name>[^,\)]+).*")
 
     def _table_signature(self, table_path, table_name = None, data = None):
         path = os.path.join(table_path,table_name) if table_name else table_path

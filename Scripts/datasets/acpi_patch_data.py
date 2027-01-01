@@ -8,6 +8,11 @@ class PatchInfo:
 
 patches = [
     PatchInfo(
+        name="ALIB",
+        description="Fix missing return values in AMD ALIB power and thermal management methods",
+        function_name="fix_amd_alib"
+    ),
+    PatchInfo(
         name="ALS",
         description="Fake or enable Ambient Light Sensor device for storing the current brightness/auto-brightness level",
         function_name="ambient_light_sensor"

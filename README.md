@@ -48,6 +48,7 @@
       - Fix sleep state values in _PRW methods (GPRW, UPRW, HP special) to prevent immediate wake.
       - Add devices including ALS0, BUS0, MCHC, PMCR, PNLF, RMNE, IMEI, USBX, XOSI, along with a Surface Patch.
       - Enable ALSD and GPI0 devices.
+      - Fix missing return values in AMD ALIB AC/DC and thermal management methods on affected firmware.
 
 3. **Automatic Updates**  
     Automatically checks for and updates OpenCorePkg and kexts from [Dortania Builds](https://dortania.github.io/builds/) and GitHub releases before each EFI build.

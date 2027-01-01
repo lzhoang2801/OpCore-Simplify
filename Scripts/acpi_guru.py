@@ -2933,6 +2933,117 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "SURFACE", 0x00001000)
             "TableSignature": table_data["signature"]
         }
 
+    def _alib_package(self, table, line, opcode):
+        _, index, _ = self.acpi.find_next_hex(line, table=table)
+        raw = table["raw"]
+        start = int(table["lines"][index].split(":")[0], 16) if index >= 0 else 0
+
+        if start < 36 or raw[start:start + 1] != opcode:
+            raise acpi_scope.UnsupportedScopeError("Unexpected AML opcode")
+
+        end, width = self.acpi_scope.parse_pkg_length(raw, start + 1, len(raw))
+
+        return start, end, width
+
+    def _alib_thermal(self, table, line, scope):
+        loop_lines = [i for i, text in enumerate(scope, line) if text.strip().startswith("While (")]
+        read_lines = [i for i, text in enumerate(scope, line) if re.match(r"\s*If \(LEqual \(Local\d, 0x30\)\)", text)]
+        if len(loop_lines) != 1 or len(read_lines) != 1 or sum("Return (" in text for text in scope) != 1:
+            return
+
+        branch = " ".join(x.strip() for x in self.acpi.get_scope(read_lines[0], table=table) if x.strip())
+        result = re.search(r"Acquire \(\\_SB\.(\w{4}), 0xFFFF\) .*Buffer \(0x08\)\{\}, Local([0-7])\)", branch)
+        if not result:
+            return
+        name, local = result.groups()
+        if len(self.acpi.get_path_of_type("Mutex", "\\_SB." + name, table=table)) != 1:
+            return
+
+        start, end, _ = self._alib_package(table, line, b"\x14")
+        loop, loop_end, loop_width = self._alib_package(table, loop_lines[0], b"\xa2")
+        read, read_end, read_width = self._alib_package(table, read_lines[0], b"\xa0")
+        if not start < loop < read < read_end <= loop_end == end:
+            return
+
+        method = table["raw"][start:end]
+        mutex = name.encode()
+        release = b"\x5b\x27\\._SB_" + mutex
+        tail = release + bytes([0xA4, 0x60 + int(local)])
+        unlock = read_end - start - len(tail)
+        if unlock <= read - start or method.count(mutex) != 2 or not method.startswith(tail, unlock):
+            return
+
+        updated = bytearray(method)
+        for pos, stop, width in ((loop, end, loop_width), (read, read_end, read_width)):
+            offset = pos + 1 - start
+            length = stop - (pos + 1)
+            updated[offset:offset + width] = self.acpi_scope.encode_pkg_length(length - 2, width)
+
+        updated[unlock:unlock + len(release)] = b"\x5b\x27" + mutex + b"\xa3" * 4
+        yield start, end, bytes(updated) + b"\xa4\x00", "Fix AMD ALIB 0x0C power and thermal commands"
+
+    def _alib_edits(self, table, line):
+        raw = table["raw"]
+        for i, text in enumerate(self.acpi.get_scope(line, add_hex=True, table=table), line):
+            condition = text.strip()
+            thermal = condition == "If (LEqual (Arg0, 0x0C))"
+            if not thermal and condition not in ("If (LEqual (Arg0, One))", "If (LEqual (Arg0, 0x01))"):
+                continue
+
+            branch = " ".join(x.strip() for x in self.acpi.get_scope(i, table=table) if x.strip())
+            call = re.search(r"Store \((\w{4}) \((Local[0-7]|Arg1)\), (Local[0-7])\) "
+                             r"(?:\w{4} \(0x[\dA-F]+\) )?Return \(\3\) \}$", branch)
+            if not call:
+                continue
+
+            method, argument, local = call.groups()
+            paths = self.acpi.get_method_paths("\\_SB." + method, table=table)
+            if len(paths) != 1:
+                continue
+
+            target = paths[0][1]
+            scope = self.acpi.get_scope(target, add_hex=True, table=table)
+            if thermal:
+                if argument == "Arg1":
+                    yield from self._alib_thermal(table, target, scope)
+                continue
+
+            if argument == "Arg1" or any("Return (" in text for text in scope):
+                continue
+
+            start, end, _ = self._alib_package(table, i, b"\xa0")
+            source, destination = (0x60 + int(name[-1]) for name in (argument, local))
+            store = b"\x70" + method.encode() + bytes([source, destination])
+            pos = raw.find(store, start, end)
+            if (pos >= 0 and pos == raw.rfind(store, start, end) and
+                    raw[end - 2:end] == bytes([0xA4, destination])):
+                replace = store[1:-1] + b"\xa3\xa3" + raw[pos + len(store):end - 2] + b"\xa4\x00"
+                yield pos, end, replace, "Fix AMD ALIB 0x01 AC/DC notification"
+
+    def _alib_methods(self):
+        for table in self.acpi.acpi_tables.values():
+            if table["signature"] != b"SSDT":
+                continue
+            paths = self.acpi.get_method_paths(r"\_SB.ALIB", table=table)
+            if len(paths) == 1:
+                yield table, paths[0][1]
+
+    def fix_amd_alib(self):
+        patches = []
+        for table, line in self._alib_methods():
+            raw = table["raw"]
+            if sum(raw) % 256 or int.from_bytes(raw[4:8], "little") != len(raw):
+                continue
+
+            try:
+                others = (t["raw"] for t in self.acpi.acpi_tables.values() if t is not table)
+                patches.extend(self.acpi_scope.build_patches(raw, self._alib_edits(table, line), others))
+            except acpi_scope.UnsupportedScopeError as error:
+                print("Skipping ALIB in {}: {}".format(table["id"], error))
+
+        if patches:
+            return {"Patch": patches}
+
     def fix_apic_processor_id(self):
         self.apic = self.acpi.get_table_with_signature("APIC")
         new_apic = ""
@@ -3111,6 +3222,9 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "WMIS", 0x00000000)
 
     def select_acpi_patches(self, hardware_report, disabled_devices):
         selected_patches = []
+
+        if any(self._alib_methods()):
+            selected_patches.append("ALIB")
 
         if  "Laptop" in hardware_report.get("Motherboard").get("Platform") and \
             "Integrated GPU" in list(hardware_report.get("GPU").items())[-1][-1].get("Device Type") and \

@@ -231,7 +231,7 @@ class ACPIScope:
             return None
 
     def _apply_conditions(self, raw, edits, affected, ssdts):
-        patches = self._build_patches(raw, edits)
+        patches = self.build_patches(raw, edits)
         updated_raw = self.apply_patches(raw, patches)
         nodes = self.parse_aml(updated_raw)
         remaining = self.find_unavailable_scopes(nodes, defer_missing=True)
@@ -332,7 +332,7 @@ class ACPIScope:
                 edits.extend(self._disable_scopes(
                     working_raw, nodes, repairs, ssdts))
             if edits:
-                patches.extend(self._build_patches(working_raw, edits))
+                patches.extend(self.build_patches(working_raw, edits))
 
             if patches:
                 updated_nodes = self.parse_aml(
@@ -346,14 +346,7 @@ class ACPIScope:
             raise UnsupportedScopeError(
                 "ACPI table nesting is too deep to process safely") from error
 
-        formatted_patches = []
-        for patch in patches:
-            formatted_patches.append({
-                key: value.hex().upper() if isinstance(value, bytes) else value
-                for key, value in patch.items()
-            })
-
-        return formatted_patches
+        return patches
 
     def apply_patches(self, raw, patches):
         output = raw
@@ -624,7 +617,7 @@ class ACPIScope:
 
                 namespace[prefix] = 0
 
-    def _parse_pkg_length(self, raw, offset, limit):
+    def parse_pkg_length(self, raw, offset, limit):
         if offset >= limit:
             raise UnsupportedScopeError(
                 "Unexpected end of AML table while reading package length")
@@ -790,7 +783,7 @@ class ACPIScope:
                     raise UnsupportedScopeError(
                         "Unexpected end of AML table in ConnectField entry")
                 if raw[offset + 1] == 0x11:
-                    offset, _ = self._parse_pkg_length(raw, offset + 2, end)
+                    offset, _ = self.parse_pkg_length(raw, offset + 2, end)
                 else:
                     _, offset = self._parse_name_string(raw, offset + 1, end)
             else:
@@ -865,7 +858,7 @@ class ACPIScope:
                 return null_offset + 1
 
             if opcode in {0x11, 0x12, 0x13}:
-                pkg_end, _ = self._parse_pkg_length(raw, offset + 1, limit)
+                pkg_end, _ = self.parse_pkg_length(raw, offset + 1, limit)
                 return pkg_end
 
             cursor = offset + 1
@@ -978,7 +971,7 @@ class ACPIScope:
                     continue
 
                 if opcode == 0x10:
-                    end, width = self._parse_pkg_length(raw, offset + 1, limit)
+                    end, width = self.parse_pkg_length(raw, offset + 1, limit)
                     name, body = self._parse_name_string(
                         raw, offset + 1 + width, end)
 
@@ -993,7 +986,7 @@ class ACPIScope:
                     continue
 
                 if opcode == 0x14:
-                    end, width = self._parse_pkg_length(raw, offset + 1, limit)
+                    end, width = self.parse_pkg_length(raw, offset + 1, limit)
                     name, body = self._parse_name_string(
                         raw, offset + 1 + width, end)
                     if body >= end:
@@ -1007,7 +1000,7 @@ class ACPIScope:
 
                 if opcode in {0xA0, 0xA1, 0xA2}:
                     kind = ("If", "Else", "While")[opcode - 0xA0]
-                    end, width = self._parse_pkg_length(raw, offset + 1, limit)
+                    end, width = self.parse_pkg_length(raw, offset + 1, limit)
                     body = offset + 1 + width
 
                     node = AMLNode(kind, offset, end, body, width, None)
@@ -1070,7 +1063,7 @@ class ACPIScope:
                     container_spec = self.EXT_CONTAINER_SPECS.get(ext_opcode)
                     if container_spec is not None:
                         kind, extra_header = container_spec
-                        end, width = self._parse_pkg_length(
+                        end, width = self.parse_pkg_length(
                             raw, offset + 2, limit)
                         name, body = self._parse_name_string(
                             raw, offset + 2 + width, end)
@@ -1091,7 +1084,7 @@ class ACPIScope:
 
                     field_kind = self.EXT_FIELD_KINDS.get(ext_opcode)
                     if field_kind is not None:
-                        end, width = self._parse_pkg_length(
+                        end, width = self.parse_pkg_length(
                             raw, offset + 2, limit)
                         body = offset + 2 + width
 
@@ -1216,7 +1209,7 @@ class ACPIScope:
 
         return missing_scopes
 
-    def _encode_pkg_length(self, total_length, width=None):
+    def encode_pkg_length(self, total_length, width=None):
         limits = (1 << 6, 1 << 12, 1 << 20, 1 << 28)
         if width is None:
             width = next((i for i, limit in enumerate(
@@ -1306,7 +1299,7 @@ class ACPIScope:
             else:
                 continue
 
-            length = self._encode_pkg_length(
+            length = self.encode_pkg_length(
                 block.end - block.start - 2, block.width)
             header = b"\xa3\xa0" + length + predicate
             comment = "Rebase guarded ACPI Scope for {}".format(
@@ -1369,7 +1362,7 @@ class ACPIScope:
                 # ACPICA 20160930 resolves unrooted multi-segment names before CondRefOf.
                 name = b"\\" + self._encode_name_path(following.path)
                 separator = b"\xa3" if scope.start in block_ends else b""
-                length = self._encode_pkg_length(
+                length = self.encode_pkg_length(
                     following.end - scope.start - len(separator) - 1)
                 header = separator + b"\xa0" + length + b"\x5b\x12" + name + b"\x00"
                 if len(header) + scope.width + 2 <= scope.body - scope.start:
@@ -1385,7 +1378,7 @@ class ACPIScope:
                 # Fit the guard and If (Zero) in the first header without moving either body.
                 end = scope.body
                 prefix = guard or b"\xa3"
-                length = self._encode_pkg_length(
+                length = self.encode_pkg_length(
                     scope.end - scope.start - len(prefix) - 1, scope.width)
                 replacement = (prefix + b"\xa0" + length +
                                b"\x00").ljust(end - scope.start, b"\xa3")
@@ -1454,10 +1447,11 @@ class ACPIScope:
             self._format_scope_list(scopes, base_path)
         )
 
-    def _build_patches(self, raw, edits):
+    def build_patches(self, raw, edits, other_tables=()):
         patches = []
         current = raw
         previous_end = 36
+        matches = [t for t in other_tables if t[:4] == raw[:4] and t[16:24] == raw[16:24] and len(t) == len(raw)]
 
         for start, end, replacement, comment in sorted(edits):
             if not previous_end <= start < end <= len(raw) or len(replacement) != end - start:
@@ -1472,16 +1466,21 @@ class ACPIScope:
                 left = max(36, left - 1)
                 right = min(len(raw), right + 1)
 
-            patches.append({
+            patch = {
                 "Comment": comment,
                 "Find": current[left:right],
                 "Replace": current[left:start] + replacement + current[end:right],
-                "TableSignature": b"DSDT"
-            })
+                "TableSignature": raw[:4]
+            }
+            if raw[:4] == b"SSDT":
+                if any(patch["Find"] in other for other in matches):
+                    continue
+                patch.update({"OemTableId": raw[16:24], "TableLength": len(raw), "Count": 1})
+            patches.append(patch)
             current = current[:start] + replacement + current[end:]
 
         if self.apply_patches(raw, patches)[36:] != current[36:]:
             raise UnsupportedScopeError(
-                "Generated patches did not match the expected DSDT result")
+                "Generated patches did not match the expected ACPI result")
 
         return patches

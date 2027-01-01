@@ -95,6 +95,9 @@ class Utils:
             os.makedirs(path)
 
     def hex_to_bytes(self, string):
+        if isinstance(string, bytes):
+            return string
+
         try:
             hex_string = re.sub(r'[^0-9a-fA-F]', '', string)
 
