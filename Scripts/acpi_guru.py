@@ -1854,8 +1854,7 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "[[ALSName]]", 0x00000000)
             if not device_props.get("Bus Type", "PCI") == "PCI" or not device_props.get("ACPI Path"):
                 continue
 
-            ssdt_name = None
-            if "GPU" in device_name and device_props.get("Device Type") != "Integrated GPU":
+            if "GPU:" in device_name and device_props.get("Device Type") != "Integrated GPU":
                 ssdt_name = "SSDT-Disable_GPU_{}".format(device_props.get("ACPI Path").split(".")[2])
                 target_device = device_props.get("ACPI Path")
 
@@ -1944,87 +1943,6 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "DGPU", 0x00000000)
         
                 ssdt_content += """\n        }\n    }\n}"""
 
-            elif "Network" in device_name and device_props.get("Bus Type") == "PCI":
-                ssdt_name = "SSDT-Disable_Network_{}".format(device_props.get("ACPI Path").split(".")[2])
-                ssdt_content = """
-DefinitionBlock ("", "SSDT", 2, "ZPSS", "DNET", 0x00000000)
-{
-    External ([[DevicePath]], DeviceObj)
-
-    Method ([[DevicePath]]._DSM, 4, NotSerialized)  // _DSM: Device-Specific Method
-    {
-        If ((!Arg2 || (_OSI ("Darwin") == Zero)))
-        {
-            Return (Buffer (One)
-            {
-                 0x03                                             // .
-            })
-        }
-
-        Return (Package (0x0A)
-        {
-            "name", 
-            Buffer (0x09)
-            {
-                "#network"
-            }, 
-
-            "IOName", 
-            "#display", 
-            "class-code", 
-            Buffer (0x04)
-            {
-                 0xFF, 0xFF, 0xFF, 0xFF                           // ....
-            }, 
-
-            "vendor-id", 
-            Buffer (0x04)
-            {
-                 0xFF, 0xFF, 0x00, 0x00                           // ....
-            }, 
-
-            "device-id", 
-            Buffer (0x04)
-            {
-                 0xFF, 0xFF, 0x00, 0x00                           // ....
-            }
-        })
-    }
-}
-"""
-            elif "Storage" in device_name:
-                ssdt_name = "SSDT-Disable_NVMe_{}".format(device_props.get("ACPI Path").split(".")[-2])
-                ssdt_content = """
-DefinitionBlock ("", "SSDT", 2, "ZPSS", "DNVMe", 0x00000000)
-{
-    External ([[DevicePath]], DeviceObj)
-
-    Method ([[DevicePath]]._DSM, 4, NotSerialized)  // _DSM: Device-Specific Method
-    {
-        If (_OSI ("Darwin"))
-        {
-            If (!Arg2)
-            {
-                Return (Buffer (One)
-                {
-                     0x03                                             // .
-                })
-            }
-
-            Return (Package (0x02)
-            {
-                "class-code", 
-                Buffer (0x04)
-                {
-                     0xFF, 0x08, 0x01, 0x00                           // ....
-                }
-            })
-        }
-    }
-}
-"""
-
-            if ssdt_name:
                 ssdt_content = ssdt_content.replace("[[DevicePath]]", device_props.get("ACPI Path"))
                 
                 results["Add"].append(
@@ -3242,7 +3160,7 @@ DefinitionBlock ("", "SSDT", 2, "ZPSS", "WMIS", 0x00000000)
             selected_patches.append("APIC")
 
         for device_name, device_info in disabled_devices.items():
-            if "PCI" in device_info.get("Bus Type", "PCI"):
+            if "GPU:" in device_name and device_info.get("Bus Type", "PCI") == "PCI":
                 selected_patches.append("Disable Devices")
 
         selected_patches.append("FakeEC")

@@ -302,6 +302,7 @@ class HardwareCustomizer:
             if not device_id or device_id not in pci_data.WirelessCardIDs:
                 return
 
+            device_props["Disabled"] = True
             hardware_category = "Network"
         else:
             hardware_category = device_type

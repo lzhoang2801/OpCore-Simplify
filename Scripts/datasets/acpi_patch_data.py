@@ -34,7 +34,7 @@ patches = [
     ),
     PatchInfo(
         name="Disable Devices",
-        description="Disable unsupported PCI devices such as the GPU, Wi-Fi card, and SD card reader",
+        description="Disable unsupported GPUs",
         function_name="disable_unsupported_device"
     ),
     PatchInfo(

@@ -420,9 +420,18 @@ class ConfigProdigy:
                     "PCI Path"), {"built-in": "01"})
 
         for device_name, device_props in disabled_devices.items():
-            if "GPU" in device_name and not device_props.get("Disabled", False):
+            if "GPU:" in device_name and not device_props.get("Disabled", False):
                 add_device_property(device_props.get(
                     "PCI Path"), {"disable-gpu": True})
+            elif device_name.startswith("Network:") and device_props.get("Disabled", False) and device_props.get("Bus Type") == "PCI":
+                add_device_property(device_props.get("PCI Path"), {
+                    "class-code": "FFFFFFFF",
+                    "vendor-id": "FFFF0000",
+                    "device-id": "FFFF0000"
+                })
+            elif device_name.startswith("Storage Controllers:") and device_props.get("Bus Type") == "PCI":
+                add_device_property(device_props.get("PCI Path"), {
+                                    "class-code": "FF080100"})
 
         for key, value in deviceproperties_add.items():
             for key_child, value_child in value.items():
