@@ -584,7 +584,7 @@ kexts = [
         },
         download_info={
             "id": 182736492,
-            "url": "https://bitbucket.org/RehabMan/os-x-null-ethernet/downloads/RehabMan-NullEthernet-2016-1220.zip"
+            "url": "https://github.com/lzhoang2801/lzhoang2801.github.io/raw/main/public/extra-files/RehabMan-NullEthernet-2016-1220.zip"
         }
     ),
     KextInfo(
