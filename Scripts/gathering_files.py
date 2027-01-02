@@ -79,8 +79,6 @@ class gatheringFiles:
 
             if kext.download_info:
                 add_product_info({"product_name": kext.name, **kext.download_info})
-                if kext.name == "AMFIPass":
-                    latest_products["AMFIPass-b00t0x"] = kext_maestro.kext_data.AMFIPassModDownloadInfo.copy()
             elif kext.github_repo:
                 repository = (kext.github_repo["owner"], kext.github_repo["repo"])
                 if repository in seen_repos:
@@ -206,8 +204,6 @@ class gatheringFiles:
                 product_name += macos_version[:2]
             elif product_name == "AirportRTW89":
                 bundle_name = "AirPort_RTW89"
-            elif product_name == "AMFIPass" and any(kext.checked and kext.name == "WhateverXe" for kext in kexts):
-                product_name = "AMFIPass-b00t0x"
             elif product_name.startswith("Ath3kBT"):
                 product_name = "Ath3kBT"
             elif product_name == "UTBDefault":

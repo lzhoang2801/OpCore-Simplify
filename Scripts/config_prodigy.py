@@ -441,7 +441,7 @@ class ConfigProdigy:
 
         return deviceproperties_add
 
-    def block_kext_bundle(self, modern_nvidia_gpus, macos_version, kexts):
+    def block_kext_bundle(self, macos_version, kexts):
         kernel_block = []
 
         if kexts[kext_data.kext_index_by_name.get("IOSkywalkFamily")].checked:
@@ -465,17 +465,6 @@ class ConfigProdigy:
                     "MinKernel": "25.0.0",
                     "Strategy": "Exclude"
                 })
-
-        if modern_nvidia_gpus:
-            kernel_block.append({
-                "Arch": "x86_64",
-                "Comment": "Prevent firmware framebuffer from taking display index 0 from NVRMFB",
-                "Enabled": True,
-                "Identifier": "com.apple.iokit.IONDRVSupport",
-                "MaxKernel": "",
-                "MinKernel": "24.0.0",
-                "Strategy": "Exclude"
-            })
 
         return kernel_block
 
@@ -621,7 +610,8 @@ class ConfigProdigy:
                 gpus = hardware_report.get("GPU", {})
                 platform = hardware_report.get("Motherboard").get("Platform")
 
-                discrete_gpu = next((gpu for gpu in gpus.values() if gpu.get("Device Type") == "Discrete GPU"), None)
+                discrete_gpu = next((gpu for gpu in gpus.values() if gpu.get(
+                    "Device Type") == "Discrete GPU"), None)
                 integrated_gpu_name, integrated_gpu = next(
                     ((name, gpu) for name, gpu in gpus.items()
                      if gpu.get("Device Type") == "Integrated GPU" and gpu.get("Manufacturer") == "Intel"),
@@ -655,7 +645,8 @@ class ConfigProdigy:
                 ]
                 if integrated_gpu and integrated_gpu_monitors:
                     if self.utils.parse_darwin_version(macos_version) < (20, 0, 0) and any(
-                        tuple(map(int, monitor.get("Resolution").split("x"))) >= (3840, 2160)
+                        tuple(map(int, monitor.get("Resolution").split("x"))) >= (
+                            3840, 2160)
                         for monitor in integrated_gpu_monitors
                     ):
                         boot_args.append("-cdfon")
@@ -696,19 +687,9 @@ class ConfigProdigy:
             elif kext.name == "BTLEAdvFixup":
                 boot_args.append("-btleadv")
 
-        if any(gpu.get("Codename") in ("Turing", "Ampere", "Ada Lovelace", "Blackwell")
-                for gpu in hardware_report.get("GPU", {}).values()):
-            boot_args.extend(("nvfb=1", "nvaccel=1", "nvfbheads=4", "-nvkmsnosmooth",
-                             "amfi_get_out_of_my_way=0x1", "amfi=0x80", "ipc_control_port_options=0"))
-            if kexts[kext_data.kext_index_by_name["WhateverGreen"]].checked:
-                boot_args.append("gfxrst=4")
-
         return " ".join(dict.fromkeys(boot_args))
 
-    def csr_active_config(self, modern_nvidia_gpus, macos_version):
-        if modern_nvidia_gpus:
-            return "430A0000"
-
+    def csr_active_config(self, macos_version):
         if self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("20.0.0"):
             return "030A0000"
         elif self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("18.0.0"):
@@ -750,9 +731,6 @@ class ConfigProdigy:
         del config["#WARNING - 3"]
         del config["#WARNING - 4"]
 
-        modern_nvidia_gpus = any(gpu.get("Codename") in ("Turing", "Ampere", "Ada Lovelace", "Blackwell")
-                                 for gpu in hardware_report.get("GPU", {}).values())
-
         config["Booter"]["MmioWhitelist"] = self.mmio_whitelist(
             hardware_report.get("Motherboard").get("Chipset"))
         config["Booter"]["Patch"] = self.add_booter_patch(
@@ -780,7 +758,7 @@ class ConfigProdigy:
         config["Booter"]["Quirks"]["RebuildAppleMemoryMap"] = not config["Booter"]["Quirks"]["EnableWriteUnprotector"] if hardware_report.get("CPU").get(
             "Codename") not in cpu_data.IntelCPUGenerations[-11:] else self.utils.parse_darwin_version(macos_version) < self.utils.parse_darwin_version("10.0.0")
         config["Booter"]["Quirks"]["ResizeAppleGpuBars"] = max(
-            (8 if gpu.get("Manufacturer") == "NVIDIA" else 0
+            (10 if gpu.get("Manufacturer") == "NVIDIA" else 0
              for gpu in hardware_report.get("GPU", {}).values() if gpu.get("Resizable BAR") == "Enabled"),
             default=-1
         )
@@ -795,7 +773,7 @@ class ConfigProdigy:
             hardware_report, disabled_devices, macos_version, kexts)
 
         config["Kernel"]["Block"] = self.block_kext_bundle(
-            modern_nvidia_gpus, macos_version, kexts)
+            macos_version, kexts)
         spoof_cpuid = self.spoof_cpuid(
             hardware_report.get("CPU").get("Processor Name"),
             hardware_report.get("CPU").get("Codename"),
@@ -861,7 +839,7 @@ class ConfigProdigy:
         config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"] = self.boot_args(
             hardware_report, macos_version, needs_oclp, kexts, config)
         config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["csr-active-config"] = self.utils.hex_to_bytes(
-            self.csr_active_config(modern_nvidia_gpus, macos_version))
+            self.csr_active_config(macos_version))
         config["NVRAM"]["Delete"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"].append(
             "csr-active-config")
         config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["prev-lang:kbd"] = self.utils.hex_to_bytes(

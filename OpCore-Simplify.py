@@ -114,9 +114,6 @@ class OCPE:
         while True:
             self.u.head("OpenCore Legacy Patcher Warning")
             print("")
-            if self.k.kexts[kext_maestro.kext_data.kext_index_by_name["WhateverXe"]].checked:
-                print(" * WhateverXe uses AMFIPass Mod. Use https://github.com/b00t0x/OpenCore-Legacy-Patcher for ALL OCLP patches, including graphics, Wi-Fi and audio.")
-            print("")
             print("\033[1;96mWhy it is required:\033[0m")
             print("- Restores compatibility for GPUs and Broadcom WiFi.")
             if is_tahoe:

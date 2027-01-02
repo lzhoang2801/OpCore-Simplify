@@ -426,8 +426,6 @@ class KextMaestro:
                         "\033[91mImportant:\033[0m WhateverXe is experimental.")
                     print(
                         "Apply the Xe root patch from https://github.com/b00t0x/WhateverXe-Graphics")
-                    print(
-                        "AMFIPass Mod will be used. For all OCLP patches, use https://github.com/b00t0x/OpenCore-Legacy-Patcher")
                     print("")
                     self.utils.request_input("Press Enter to continue...")
                     selected_kexts.append("WhateverXe")
@@ -435,17 +433,17 @@ class KextMaestro:
                 else:
                     selected_kexts.append("WhateverGreen")
             else:
-                if gpu_props.get("Codename") in ("Turing", "Ampere", "Ada Lovelace", "Blackwell"):
+                if gpu_props.get("Codename") in {"Turing", "Ampere", "Ada Lovelace", "Blackwell"}:
                     print("\n*** Found {} is an NVIDIA {} GPU.".format(gpu_name,
                           gpu_props.get("Codename")))
                     print("")
                     print(
-                        "\033[91mImportant:\033[0m NullMoth NVIDIA driver is experimental.")
+                        "NVIDIA on macOS never really needed hype. \033[1;92mIt needed someone to build it right.\033[0m")
                     print(
-                        "Driver installation guide: https://github.com/HighDelay/nvidia-macos-driver-nvk")
+                        "Driver installation guide: https://github.com/lzhoang2801/NVDriver")
                     print("")
                     self.utils.request_input("Press Enter to continue...")
-                    selected_kexts.append("AMFIPass")
+                    selected_kexts.append("AMFIAnchor")
                     continue
 
                 if "Navi 22" in gpu_props.get("Codename"):

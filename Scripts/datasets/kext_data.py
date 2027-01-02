@@ -19,11 +19,6 @@ class KextInfo:
         self.checked = required
 
 
-AMFIPassModDownloadInfo = {
-    "id": 764696123,
-    "url": "https://github.com/b00t0x/WhateverXe-Graphics/raw/refs/heads/main/extras/AMFIPass-v1.4.1-Mod-RELEASE.zip",
-}
-
 kexts = [
     KextInfo(
         name="Lilu",
@@ -140,7 +135,7 @@ kexts = [
         description="Graphics drivers for Intel Xe iGPUs",
         category="Graphics",
         min_darwin_version="20.0.0",
-        requires_kexts=["Lilu", "AMFIPass"],
+        requires_kexts=["Lilu", "AMFIAnchor"],
         conflict_group_id="GPU",
         github_repo={
             "owner": "b00t0x",
@@ -938,6 +933,30 @@ kexts = [
         github_repo={
             "owner": "ChefKissInc",
             "repo": "ForgedInvariant"
+        }
+    ),
+    KextInfo(
+        name="AMFIAnchor",
+        description="Trust components signed by configured certificate authorities with AMFI enabled",
+        category="Extras",
+        min_darwin_version="20.0.0",
+        max_darwin_version="25.99.99",
+        requires_kexts=["Lilu", "AMFIAnchorInjector"],
+        github_repo={
+            "owner": "b00t0x",
+            "repo": "AMFIAnchor"
+        }
+    ),
+    KextInfo(
+        name="AMFIAnchorInjector",
+        description="Signing anchors for WhateverXe and NVDriver",
+        category="Extras",
+        min_darwin_version="20.0.0",
+        max_darwin_version="25.99.99",
+        requires_kexts=["AMFIAnchor"],
+        download_info={
+            "id": 391102892,
+            "url": "https://github.com/lzhoang2801/NVDriver/raw/master/assets/AMFIAnchorInjector.zip"
         }
     ),
     KextInfo(

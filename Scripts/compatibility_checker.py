@@ -186,8 +186,8 @@ class CompatibilityChecker:
                 elif gpu_codename in ("Pascal", "Maxwell", "Fermi", "Tesla"):
                     max_version = "17.99.99"
                     min_version = "17.0.0"
-                elif device_id in gpu_data.NvidiaSupportedDeviceIDs:
-                    min_version = "24.0.0"
+                elif gpu_codename in ("Turing", "Ampere", "Ada Lovelace", "Blackwell"):
+                    min_version = "22.0.0"
                 else:
                     max_version = min_version = None
 
@@ -253,6 +253,7 @@ class CompatibilityChecker:
 
             if "USB" in audio_props.get("Bus Type") or \
                     codec_id.startswith("1002") or \
+                    codec_id.startswith("10DE") or \
                     codec_id.startswith("8086") and not codec_id in pci_data.IntelSSTIDs or \
                     codec_id in codec_layouts.data:
                 max_version, min_version = os_data.get_latest_darwin_version(
